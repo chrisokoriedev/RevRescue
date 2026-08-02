@@ -20,7 +20,7 @@ app.get('/health', (req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'RevRescue Voice Concierge Engine', version: '1.0.0' });
 });
 
-app.listen(config.port, () => {
+app.listen(config.port, '0.0.0.0', () => {
   console.log(`
 =====================================================
 🚨 RevRescue Programmatic Voice Churn Engine Running!
