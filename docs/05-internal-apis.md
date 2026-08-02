@@ -1,16 +1,16 @@
 # Internal APIs Documentation
 
 ## Executive Summary
-This document outlines the REST endpoints exposed by the RevRescue Backend (Node.js/Express) and consumed by the Next.js frontend. All routes are prefixed with `/api`.
+This document outlines the RESTful endpoints exposed by the RevRescue Backend (Node.js/Express) and consumed by the Next.js frontend. All routes are prefixed with `/api` and adhere strictly to JSON standards.
 
 > [!CAUTION]
-> The `/api/webhooks/stripe` endpoint uses raw body parsing (`express.raw`) to validate signatures. Do not apply global `express.json()` middleware to this specific route, or Stripe signature verification will fail.
+> The `/api/webhooks/stripe` endpoint is an exception. It uses raw body parsing (`express.raw`) to cryptographically validate signatures. Do not apply global `express.json()` middleware to this specific route, or Stripe signature verification will permanently fail.
 
 ---
 
 ## 1. Metrics & Dashboard Data
 **Endpoint:** `GET /api/metrics`
-**Description:** Retrieves high-level KPIs for the `/` dashboard page.
+**Description:** Retrieves high-level KPIs and aggregated data for the `/` dashboard page.
 
 **Response (200 OK):**
 ```json
@@ -20,7 +20,7 @@ This document outlines the REST endpoints exposed by the RevRescue Backend (Node
   "activeCalls": 2,
   "recentActivity": [
     {
-      "id": "c9284j-...",
+      "id": "c9284j-39fk-2911",
       "customerName": "Acme Corp",
       "status": "completed",
       "outcome": "Saved"
@@ -31,12 +31,12 @@ This document outlines the REST endpoints exposed by the RevRescue Backend (Node
 
 ## 2. Recovery Logs
 **Endpoint:** `GET /api/logs`
-**Description:** Retrieves the paginated list of all recovery attempts for the `/logs` page.
+**Description:** Retrieves the paginated list of all recovery attempts for the `/logs` page, pulled from the `RecoveryStore`.
 
 **Query Parameters:**
-- `page` (optional): Page number (default: 1)
-- `limit` (optional): Items per page (default: 50)
-- `status` (optional): Filter by 'completed', 'failed', 'planned'
+- `page` (integer, optional): Page number (default: 1)
+- `limit` (integer, optional): Items per page (default: 50)
+- `status` (string, optional): Filter by enum ('completed', 'failed', 'planned')
 
 **Response (200 OK):**
 ```json
@@ -58,7 +58,7 @@ This document outlines the REST endpoints exposed by the RevRescue Backend (Node
 
 ## 3. Simulator Trigger
 **Endpoint:** `POST /api/mock/trigger-call`
-**Description:** Manually initiates a CALL-E agent workflow for testing from the `/simulator` page.
+**Description:** Manually initiates a CALL-E agent workflow for testing from the `/simulator` page, bypassing the Stripe webhook dependency.
 
 **Request Body (`application/json`):**
 ```json
@@ -77,13 +77,14 @@ This document outlines the REST endpoints exposed by the RevRescue Backend (Node
   "logId": "uuid-5678"
 }
 ```
+*(Returns 202 because the voice call process executes asynchronously in the background).*
 
 ## 4. Stripe Webhook Receiver
 **Endpoint:** `POST /api/webhooks/stripe`
-**Description:** The public endpoint provided to Stripe to receive billing events.
+**Description:** The public endpoint provided to Stripe to receive asynchronous billing events.
 
 **Headers:**
-- `stripe-signature`: Required for payload verification.
+- `stripe-signature`: (Required) Cryptographic signature for payload verification.
 
 **Expected Events:**
 - `invoice.payment_failed`
@@ -96,4 +97,5 @@ This document outlines the REST endpoints exposed by the RevRescue Backend (Node
   "processed": true
 }
 ```
-*(Note: Always return 200 immediately, even if processing the webhook fails internally, to prevent Stripe from aggressively retrying and locking up the queue).*
+> [!IMPORTANT]
+> Always return `200 OK` immediately, even if processing the webhook fails internally. Failing to do so will cause Stripe to aggressively retry the webhook, potentially locking up the server queue and triggering duplicate calls.
