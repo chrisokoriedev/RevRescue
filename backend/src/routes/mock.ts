@@ -26,7 +26,7 @@ router.post('/trigger-call', async (req: Request, res: Response): Promise<void> 
       planName
     });
 
-    const logRecord = store.addLog({
+    const logRecord = await store.addLog({
       customerName,
       companyName,
       phone,
@@ -37,19 +37,19 @@ router.post('/trigger-call', async (req: Request, res: Response): Promise<void> 
 
     // Execute CALL-E planning and execution
     const planRes = await calleService.planCall(prompt);
-    store.updateLog(logRecord.id!, { planId: planRes.planId, status: 'planned' });
+    await store.updateLog(logRecord.id!, { planId: planRes.planId, status: 'planned' });
 
     const runRes = await calleService.runCall(planRes.planId, phone);
-    store.updateLog(logRecord.id!, {
+    await store.updateLog(logRecord.id!, {
       callRunId: runRes.callRunId,
       status: 'in_progress',
       outcome: `Outbound call initiated to ${phone}`
     });
 
     // Simulate outcome update after 8 seconds
-    setTimeout(() => {
+    setTimeout(async () => {
       const isSuccess = Math.random() > 0.25;
-      store.updateLog(logRecord.id!, {
+      await store.updateLog(logRecord.id!, {
         status: isSuccess ? 'recovered' : 'failed',
         outcome: isSuccess
           ? (scenario === 'payment_failed' ? 'Sent SMS Stripe Link - Account Saved' : 'Accepted 50% discount save offer')
@@ -58,10 +58,11 @@ router.post('/trigger-call', async (req: Request, res: Response): Promise<void> 
       });
     }, 8000);
 
+    const updatedLogs = await store.getLogs();
     res.json({
       success: true,
       message: 'Mock Voice Recovery Call Triggered Successfully!',
-      logRecord: store.getLogs().find(l => l.id === logRecord.id)
+      logRecord: updatedLogs.find(l => l.id === logRecord.id)
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

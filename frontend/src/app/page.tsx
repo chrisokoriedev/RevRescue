@@ -42,6 +42,13 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((registrations) => {
+        for (const registration of registrations) {
+          registration.unregister();
+        }
+      });
+    }
     loadData();
     const interval = setInterval(loadData, 5000);
     return () => clearInterval(interval);

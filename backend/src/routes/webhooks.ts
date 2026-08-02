@@ -6,7 +6,7 @@ import { store } from '../services/recoveryStore.js';
 const router = express.Router();
 
 // Stripe Webhook Endpoint
-router.post('/stripe', (req: Request, res: Response) => {
+router.post('/stripe', async (req: Request, res: Response) => {
   const event = req.body;
   console.log(`[Stripe Webhook Received]: Event Type: ${event.type}`);
 
@@ -37,7 +37,7 @@ router.post('/stripe', (req: Request, res: Response) => {
     mrr
   });
 
-  const logRecord = store.addLog({
+  const logRecord = await store.addLog({
     customerName,
     companyName,
     phone,
@@ -50,19 +50,19 @@ router.post('/stripe', (req: Request, res: Response) => {
     try {
       console.log(`[RevRescue Pipeline] Generating CALL-E Plan for log ${logRecord.id}...`);
       const planRes = await calleService.planCall(prompt);
-      store.updateLog(logRecord.id!, { planId: planRes.planId, status: 'planned' });
+      await store.updateLog(logRecord.id!, { planId: planRes.planId, status: 'planned' });
 
       console.log(`[RevRescue Pipeline] Dispatching CALL-E Outbound Call to ${phone}...`);
       const runRes = await calleService.runCall(planRes.planId, phone);
-      store.updateLog(logRecord.id!, {
+      await store.updateLog(logRecord.id!, {
         callRunId: runRes.callRunId,
         status: 'in_progress',
         outcome: 'Outbound voice call active'
       });
 
-      setTimeout(() => {
+      setTimeout(async () => {
         const isSuccess = Math.random() > 0.3;
-        store.updateLog(logRecord.id!, {
+        await store.updateLog(logRecord.id!, {
           status: isSuccess ? 'recovered' : 'failed',
           outcome: isSuccess 
             ? (scenario === 'payment_failed' ? 'Updated payment method via SMS link' : 'Accepted 50% discount for 3 months')
@@ -72,7 +72,7 @@ router.post('/stripe', (req: Request, res: Response) => {
       }, 10000);
     } catch (err: any) {
       console.error(`[RevRescue Pipeline Error]: ${err.message}`);
-      store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
+      await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
     }
   })();
 

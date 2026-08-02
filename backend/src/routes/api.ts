@@ -32,4 +32,10 @@ router.get('/calle-status', async (req: Request, res: Response) => {
 });
 
 // Preview Prompt API
-router
+router.post('/preview-prompt', (req: Request, res: Response) => {
+  const { scenario, customerName, companyName, mrr, planName } = req.body;
+  const prompt = getPromptForScenario(scenario, { customerName, companyName, mrr, planName });
+  res.json({ prompt });
+});
+
+export default router;

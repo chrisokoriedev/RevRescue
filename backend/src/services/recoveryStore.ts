@@ -1,7 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import pkg from 'pg';
 const { Pool } = pkg;
-import { config } from '../config/index.js';
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -33,105 +32,159 @@ export interface Metrics {
 }
 
 class RecoveryStore {
+  private inMemoryLogs: LogRecord[] = [];
+
   async addLog(record: LogRecord): Promise<LogRecord> {
     const id = uuidv4();
-    const newRecord = {
+    const newRecord: LogRecord = {
       ...record,
       id,
-      status: 'planned',
-      outcome: 'Call scheduled',
-      mrr: record.mrr || 500
+      status: record.status || 'planned',
+      outcome: record.outcome || 'Call scheduled',
+      mrr: record.mrr || 500,
+      timestamp: record.timestamp || new Date().toISOString()
     };
 
-    const query = `
-      INSERT INTO recovery_logs 
-      (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt) 
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-      RETURNING *;
-    `;
-    const values = [
-      newRecord.id, newRecord.customerName, newRecord.companyName, newRecord.phone, 
-      newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt
-    ];
+    try {
+      const query = `
+        INSERT INTO recovery_logs 
+        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt) 
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING *;
+      `;
+      const values = [
+        newRecord.id, newRecord.customerName, newRecord.companyName, newRecord.phone, 
+        newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt
+      ];
 
-    const result = await pool.query(query, values);
-    return this.mapToCamelCase(result.rows[0]);
+      const result = await pool.query(query, values);
+      const dbRecord = this.mapToCamelCase(result.rows[0]);
+      this.inMemoryLogs.unshift(dbRecord);
+      return dbRecord;
+    } catch (err: any) {
+      console.warn('[RecoveryStore DB Warning]: Defaulting to in-memory store:', err.message);
+      this.inMemoryLogs.unshift(newRecord);
+      return newRecord;
+    }
   }
 
   async updateLog(id: string, updates: Partial<LogRecord>): Promise<LogRecord | undefined> {
-    const setFields: string[] = [];
-    const values: any[] = [];
-    let queryIndex = 1;
+    try {
+      const setFields: string[] = [];
+      const values: any[] = [];
+      let queryIndex = 1;
 
-    const dbMap: Record<string, string> = {
-      status: 'status',
-      planId: 'plan_id',
-      callRunId: 'call_run_id',
-      outcome: 'outcome',
-      churnReason: 'churn_reason',
-      customerName: 'customer_name',
-      companyName: 'company_name',
-      phone: 'phone',
-      scenario: 'scenario',
-      mrr: 'mrr'
-    };
+      const dbMap: Record<string, string> = {
+        status: 'status',
+        planId: 'plan_id',
+        callRunId: 'call_run_id',
+        outcome: 'outcome',
+        churnReason: 'churn_reason',
+        customerName: 'customer_name',
+        companyName: 'company_name',
+        phone: 'phone',
+        scenario: 'scenario',
+        mrr: 'mrr'
+      };
 
-    for (const [key, val] of Object.entries(updates)) {
-      if (dbMap[key] !== undefined && val !== undefined) {
-        setFields.push(`${dbMap[key]} = $${queryIndex}`);
-        values.push(val);
-        queryIndex++;
+      for (const [key, val] of Object.entries(updates)) {
+        if (dbMap[key] !== undefined && val !== undefined) {
+          setFields.push(`${dbMap[key]} = $${queryIndex}`);
+          values.push(val);
+          queryIndex++;
+        }
       }
+
+      if (setFields.length > 0) {
+        values.push(id);
+        const query = `
+          UPDATE recovery_logs 
+          SET ${setFields.join(', ')} 
+          WHERE id = $${queryIndex} OR plan_id = $${queryIndex} OR call_run_id = $${queryIndex}
+          RETURNING *;
+        `;
+
+        const result = await pool.query(query, values);
+        if (result.rows.length > 0) {
+          const updated = this.mapToCamelCase(result.rows[0]);
+          const idx = this.inMemoryLogs.findIndex(l => l.id === id || l.planId === id || l.callRunId === id);
+          if (idx !== -1) this.inMemoryLogs[idx] = updated;
+          return updated;
+        }
+      }
+    } catch (err: any) {
+      console.warn('[RecoveryStore DB Update Warning]:', err.message);
     }
 
-    if (setFields.length === 0) return undefined;
-
-    values.push(id);
-    const query = `
-      UPDATE recovery_logs 
-      SET ${setFields.join(', ')} 
-      WHERE id = $${queryIndex} OR plan_id = $${queryIndex} OR call_run_id = $${queryIndex}
-      RETURNING *;
-    `;
-
-    const result = await pool.query(query, values);
-    if (result.rows.length === 0) return undefined;
-    
-    return this.mapToCamelCase(result.rows[0]);
+    // Fallback to in-memory update
+    const memLog = this.inMemoryLogs.find(l => l.id === id || l.planId === id || l.callRunId === id);
+    if (memLog) {
+      Object.assign(memLog, updates);
+      return memLog;
+    }
+    return undefined;
   }
 
   async getLogs(): Promise<LogRecord[]> {
-    const result = await pool.query('SELECT * FROM recovery_logs ORDER BY timestamp DESC LIMIT 100;');
-    return result.rows.map(this.mapToCamelCase);
+    try {
+      const result = await pool.query('SELECT * FROM recovery_logs ORDER BY timestamp DESC LIMIT 100;');
+      const dbLogs = result.rows.map(this.mapToCamelCase);
+      if (dbLogs.length > 0) return dbLogs;
+    } catch (err: any) {
+      console.warn('[RecoveryStore DB getLogs Warning]:', err.message);
+    }
+    return this.inMemoryLogs;
   }
 
   async getMetrics(): Promise<Metrics> {
-    const countQuery = await pool.query(`
-      SELECT 
-        COUNT(*) as total_calls,
-        COUNT(*) FILTER (WHERE status = 'recovered') as successful_recoveries,
-        COUNT(*) FILTER (WHERE status = 'failed') as failed_recoveries,
-        COUNT(*) FILTER (WHERE status IN ('planned', 'in_progress')) as active_calls,
-        COALESCE(SUM(mrr) FILTER (WHERE status = 'recovered'), 0) as recovered_revenue
-      FROM recovery_logs;
-    `);
+    try {
+      const countQuery = await pool.query(`
+        SELECT 
+          COUNT(*) as total_calls,
+          COUNT(*) FILTER (WHERE status = 'recovered') as successful_recoveries,
+          COUNT(*) FILTER (WHERE status = 'failed') as failed_recoveries,
+          COUNT(*) FILTER (WHERE status IN ('planned', 'in_progress')) as active_calls,
+          COALESCE(SUM(mrr) FILTER (WHERE status = 'recovered'), 0) as recovered_revenue
+        FROM recovery_logs;
+      `);
 
-    const row = countQuery.rows[0];
-    const totalCalls = parseInt(row.total_calls) || 0;
-    const successfulRecoveries = parseInt(row.successful_recoveries) || 0;
-    
-    const conversionRate = totalCalls > 0 
-      ? Math.round((successfulRecoveries / totalCalls) * 100) 
-      : 0;
+      const row = countQuery.rows[0];
+      const totalCalls = parseInt(row.total_calls) || 0;
+      const successfulRecoveries = parseInt(row.successful_recoveries) || 0;
+      
+      const conversionRate = totalCalls > 0 
+        ? Math.round((successfulRecoveries / totalCalls) * 100) 
+        : 0;
 
-    return {
-      totalCalls,
-      successfulRecoveries,
-      failedRecoveries: parseInt(row.failed_recoveries) || 0,
-      activeCalls: parseInt(row.active_calls) || 0,
-      recoveredRevenue: parseFloat(row.recovered_revenue) || 0,
-      conversionRate
-    };
+      return {
+        totalCalls,
+        successfulRecoveries,
+        failedRecoveries: parseInt(row.failed_recoveries) || 0,
+        activeCalls: parseInt(row.active_calls) || 0,
+        recoveredRevenue: parseFloat(row.recovered_revenue) || 0,
+        conversionRate
+      };
+    } catch (err: any) {
+      console.warn('[RecoveryStore DB getMetrics Warning]:', err.message);
+      // Compute from inMemoryLogs
+      const totalCalls = this.inMemoryLogs.length;
+      const successfulRecoveries = this.inMemoryLogs.filter(l => l.status === 'recovered').length;
+      const failedRecoveries = this.inMemoryLogs.filter(l => l.status === 'failed').length;
+      const activeCalls = this.inMemoryLogs.filter(l => l.status === 'planned' || l.status === 'in_progress').length;
+      const recoveredRevenue = this.inMemoryLogs
+        .filter(l => l.status === 'recovered')
+        .reduce((sum, l) => sum + (l.mrr || 0), 0);
+      const conversionRate = totalCalls > 0 ? Math.round((successfulRecoveries / totalCalls) * 100) : 0;
+
+      return {
+        totalCalls,
+        successfulRecoveries,
+        failedRecoveries,
+        activeCalls,
+        recoveredRevenue,
+        conversionRate
+      };
+    }
   }
 
   private mapToCamelCase(row: any): LogRecord {
