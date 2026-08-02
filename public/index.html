@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RevRescue | Programmatic Voice Churn Recovery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="glow-bg"></div>
+
+  <div class="app-container">
+    <!-- Header -->
+    <header class="navbar">
+      <div class="logo-group">
+        <div class="logo-icon">🚨</div>
+        <div>
+          <h1 class="logo-title">RevRescue</h1>
+          <p class="logo-subtitle">Programmatic Voice Churn Concierge powered by <span>CALL-E</span></p>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <div class="status-pill" id="cliStatusPill">
+          <span class="status-dot pulsing"></span>
+          <span id="cliStatusText">CALL-E CLI Active</span>
+        </div>
+        <button class="btn btn-secondary" onclick="fetchData()">🔄 Refresh</button>
+      </div>
+    </header>
+
+    <!-- Metrics Bar -->
+    <section class="metrics-grid">
+      <div class="metric-card card-glow-green">
+        <div class="metric-header">
+          <span class="metric-label">Recovered Revenue</span>
+          <span class="metric-icon">💰</span>
+        </div>
+        <div class="metric-value" id="recoveredRevenue">$0</div>
+        <div class="metric-footer text-green">20% Performance Billing Active</div>
+      </div>
+
+      <div class="metric-card card-glow-blue">
+        <div class="metric-header">
+          <span class="metric-label">Total Voice Calls</span>
+          <span class="metric-icon">📞</span>
+        </div>
+        <div class="metric-value" id="totalCalls">0</div>
+        <div class="metric-footer text-blue">Triggered via Stripe Webhooks</div>
+      </div>
+
+      <div class="metric-card card-glow-purple">
+        <div class="metric-header">
+          <span class="metric-label">Recovery Rate</span>
+          <span class="metric-icon">🎯</span>
+        </div>
+        <div class="metric-value" id="conversionRate">0%</div>
+        <div class="metric-footer text-purple">vs 15% Standard Email Dunning</div>
+      </div>
+
+      <div class="metric-card card-glow-orange">
+        <div class="metric-header">
+          <span class="metric-label">Active Concierge Calls</span>
+          <span class="metric-icon">⚡</span>
+        </div>
+        <div class="metric-value" id="activeCalls">0</div>
+        <div class="metric-footer text-orange" id="activeStatusLabel">Ready for Webhooks</div>
+      </div>
+    </section>
+
+    <!-- Main Content Layout -->
+    <div class="content-grid">
+      <!-- Left Column: Test Trigger & Webhook Simulator -->
+      <div class="panel-card">
+        <div class="panel-header">
+          <h2 class="panel-title">⚡ Trigger Test Voice Recovery Call</h2>
+          <span class="badge badge-accent">Interactive Webhook Simulator</span>
+        </div>
+
+        <form id="mockCallForm" class="trigger-form">
+          <div class="form-group">
+            <label>Churn Scenario</label>
+            <select id="scenarioSelect" class="form-input">
+              <option value="payment_failed">Scenario A: Payment Failed (Involuntary Churn)</option>
+              <option value="subscription_canceled">Scenario B: Canceled Subscription (Voluntary Churn)</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Customer Name</label>
+              <input type="text" id="customerNameInput" class="form-input" value="Alex Mercer" required>
+            </div>
+            <div class="form-group">
+              <label>Company Name</label>
+              <input type="text" id="companyNameInput" class="form-input" value="Apex Dynamics" required>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Phone Number (CALL-E Outbound Target)</label>
+              <input type="tel" id="phoneInput" class="form-input" value="+1 (555) 789-0123" required>
+            </div>
+            <div class="form-group">
+              <label>Monthly Subscription Value ($)</label>
+              <input type="number" id="mrrInput" class="form-input" value="750" required>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>CALL-E Empathy System Prompt Preview</label>
+            <div class="prompt-box" id="promptPreviewBox">
+              Select a scenario to generate dynamic system instructions...
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block" id="triggerBtn">
+            <span>🚀 Dispatch CALL-E Voice Call</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- Right Column: Live Call Stream & Activity Feed -->
+      <div class="panel-card">
+        <div class="panel-header">
+          <h2 class="panel-title">📡 Live Recovery Feed</h2>
+          <span class="badge badge-outline" id="logCountBadge">0 records</span>
+        </div>
+
+        <div class="table-container">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Customer / Company</th>
+                <th>Scenario</th>
+                <th>MRR ($)</th>
+                <th>Status</th>
+                <th>CALL-E Plan & Outcome</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody">
+              <tr>
+                <td colspan="5" class="empty-state">Loading voice recovery logs...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
