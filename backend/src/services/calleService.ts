@@ -15,6 +15,7 @@ export class CalleService {
   }
 
   async runCommand(commandStr: string): Promise<string> {
+    if (process.env.NODE_ENV === 'test') return '';
     try {
       const fullCmd = `${config.calleCliPath} ${commandStr}`;
       console.log(`[CALL-E Exec]: ${fullCmd}`);

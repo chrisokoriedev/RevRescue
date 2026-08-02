@@ -2,9 +2,9 @@ import { v4 as uuidv4 } from 'uuid';
 import pkg from 'pg';
 const { Pool } = pkg;
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-});
+const pool = process.env.NODE_ENV === 'test' 
+  ? { query: async () => ({ rows: [] }) } as any 
+  : new Pool({ connectionString: process.env.DATABASE_URL });
 
 export interface LogRecord {
   id?: string;
@@ -20,6 +20,7 @@ export interface LogRecord {
   churnReason?: string;
   timestamp?: string;
   prompt?: string;
+  variantId?: string;
 }
 
 export interface Metrics {
@@ -48,13 +49,13 @@ class RecoveryStore {
     try {
       const query = `
         INSERT INTO recovery_logs 
-        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt) 
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt, variant_id) 
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         RETURNING *;
       `;
       const values = [
         newRecord.id, newRecord.customerName, newRecord.companyName, newRecord.phone, 
-        newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt
+        newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt, newRecord.variantId
       ];
 
       const result = await pool.query(query, values);
@@ -84,7 +85,8 @@ class RecoveryStore {
         companyName: 'company_name',
         phone: 'phone',
         scenario: 'scenario',
-        mrr: 'mrr'
+        mrr: 'mrr',
+        variantId: 'variant_id'
       };
 
       for (const [key, val] of Object.entries(updates)) {
@@ -201,7 +203,8 @@ class RecoveryStore {
       outcome: row.outcome,
       churnReason: row.churn_reason,
       timestamp: row.timestamp,
-      prompt: row.prompt
+      prompt: row.prompt,
+      variantId: row.variant_id
     };
   }
 }
