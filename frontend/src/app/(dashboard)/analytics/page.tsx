@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useCachedApi } from "@/lib/useCachedApi";
 import {
   fetchAnalytics,
   fetchVariantStats,
@@ -29,27 +30,11 @@ import { Trophy } from "lucide-react";
 const COLORS = ["hsl(var(--primary))", "hsl(var(--destructive))", "hsl(var(--muted-foreground))"];
 
 export default function AnalyticsPage() {
-  const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
-  const [variants, setVariants] = useState<VariantStats[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: analytics, loading: loadingAnalytics } = useCachedApi<AnalyticsSummary>("analytics_summary", fetchAnalytics);
+  const { data: variantsRaw, loading: loadingVariants } = useCachedApi<VariantStats[]>("analytics_variants", fetchVariantStats);
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const [a, v] = await Promise.all([
-          fetchAnalytics(),
-          fetchVariantStats(),
-        ]);
-        setAnalytics(a);
-        setVariants(v);
-      } catch (e) {
-        console.error(e);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, []);
+  const variants = variantsRaw || [];
+  const loading = loadingAnalytics || loadingVariants;
 
   const scenarioData = analytics?.byScenario
     ? Object.entries(analytics.byScenario).map(([name, value]) => ({
@@ -135,7 +120,7 @@ export default function AnalyticsPage() {
               {loading ? (
                 <Skeleton className="h-full w-full" />
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                   <BarChart data={scenarioData}>
                     <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
                     <XAxis dataKey="name" className="text-xs" />
@@ -158,7 +143,7 @@ export default function AnalyticsPage() {
               {loading ? (
                 <Skeleton className="h-full w-full" />
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
                   <PieChart>
                     <Pie
                       data={statusData}

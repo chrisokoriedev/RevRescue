@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useCachedApi } from "@/lib/useCachedApi";
 import {
   fetchPlaybooks,
   createPlaybook,
@@ -33,8 +34,12 @@ import { Plus, Trash2, FileStack } from "lucide-react";
 import { toast } from "sonner";
 
 export default function PlaybooksPage() {
-  const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: playbooksRes, loading, mutate } = useCachedApi(
+    "playbooks_list",
+    () => fetchPlaybooks()
+  );
+  const playbooks = playbooksRes?.data || [];
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -43,21 +48,9 @@ export default function PlaybooksPage() {
     weight: 50,
   });
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const res = await fetchPlaybooks();
-      setPlaybooks(res.data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
+  const load = () => {
+    mutate();
   };
-
-  useEffect(() => {
-    load();
-  }, []);
 
   const handleCreate = async () => {
     try {

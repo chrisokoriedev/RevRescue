@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useState, useMemo } from "react";
+import { useCachedApi } from "@/lib/useCachedApi";
 import {
   useReactTable,
   getCoreRowModel,
@@ -54,9 +55,6 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function LogsPage() {
-  const [logs, setLogs] = useState<LogRecord[]>([]);
-  const [pagination, setPagination] = useState<Pagination | null>(null);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -65,29 +63,23 @@ export default function LogsPage() {
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const limit = 15;
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true);
-      try {
-        const res = await fetchLogs({
-          page,
-          limit,
-          search: search || undefined,
-          status: statusFilter || undefined,
-          scenario: scenarioFilter || undefined,
-          sortBy,
-          order,
-        });
-        setLogs(res.data);
-        setPagination(res.pagination);
-      } catch (e) {
-        console.error("Failed to load logs:", e);
-      } finally {
-        setLoading(false);
-      }
-    }
-    load();
-  }, [page, search, statusFilter, scenarioFilter, sortBy, order]);
+  const cacheKey = `logs_${page}_${search}_${statusFilter}_${scenarioFilter}_${sortBy}_${order}`;
+  const { data: res, loading } = useCachedApi(
+    cacheKey,
+    () => fetchLogs({
+      page,
+      limit,
+      search: search || undefined,
+      status: statusFilter || undefined,
+      scenario: scenarioFilter || undefined,
+      sortBy,
+      order,
+    }),
+    [page, search, statusFilter, scenarioFilter, sortBy, order]
+  );
+  
+  const logs = res?.data || [];
+  const pagination = res?.pagination || null;
 
   const columns: ColumnDef<LogRecord>[] = useMemo(
     () => [

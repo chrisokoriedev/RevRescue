@@ -1,3 +1,5 @@
+import { getToken, getApiKey } from './auth';
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
 
 // ─── Generic fetch wrapper ───────────────────────────────────────────
@@ -5,10 +7,15 @@ async function apiFetch<T>(
   path: string,
   options?: RequestInit
 ): Promise<{ success: boolean; message: string; data: T; pagination?: Pagination }> {
+  const token = getToken();
+  const apiKey = getApiKey();
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
+      // JWT auth (Authorization: Bearer) + API key auth (X-API-Key)
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(apiKey ? { 'X-API-Key': apiKey } : {}),
       ...options?.headers,
     },
   });
@@ -224,11 +231,24 @@ export function exportJsonUrl(filters?: { status?: string; scenario?: string }):
 
 // ─── Auth ────────────────────────────────────────────────────────────
 export async function login(email: string, password: string) {
+  const res = await apiFetch<{
+    accessToken: string;
+    tokenType: string;
+    expiresIn: string;
+    user?: { email: string; role?: string };
+  }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+  return res.data;
+}
+
+export async function refreshToken() {
   const res = await apiFetch<{ accessToken: string; tokenType: string; expiresIn: string }>(
-    '/auth/login',
+    '/auth/refresh',
     {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({}),
     }
   );
   return res.data;
