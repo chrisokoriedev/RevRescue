@@ -107,35 +107,52 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   if (process.env.NODE_ENV !== 'test') {
     (async () => {
       try {
-        console.log(`[RevRescue Pipeline] Generating CALL-E Plan for log ${logRecord.id}...`);
-        const planRes = await calleService.planCall(finalPrompt);
-        await store.updateLog(logRecord.id!, { planId: planRes.planId, status: 'planned' });
+        console.log(`[RevRescue Pipeline] Starting real CALL-E call to ${phone}...`);
 
-        console.log(`[RevRescue Pipeline] Dispatching CALL-E Outbound Call to ${phone}...`);
-        const runRes = await calleService.runCall(planRes.planId, phone);
-        await store.updateLog(logRecord.id!, {
-          callRunId: runRes.callRunId,
-          status: 'in_progress',
-          outcome: 'Outbound voice call active'
+        const startResult = await calleService.startCall({
+          goal: finalPrompt,
+          phone,
+          language: 'English',
+          region: 'NG',
+          timezone: 'Africa/Lagos',
         });
 
-        // Simulation of a completed call after 10 seconds
-        setTimeout(async () => {
-          const isSuccess = Math.random() > 0.3;
-          await store.updateLog(logRecord.id!, {
-            status: isSuccess ? 'recovered' : 'failed',
-            outcome: isSuccess
-              ? (scenario === 'payment_failed'
-                  ? 'Updated payment method via SMS link'
-                  : 'Accepted 50% discount for 3 months')
-              : 'Call completed - Customer will review later',
-            churnReason: scenario === 'payment_failed' ? 'Expired Card' : 'Pricing & ROI Feedback'
-          });
+        await store.updateLog(logRecord.id!, {
+          callRunId: startResult.runId,
+          status: 'in_progress',
+          outcome: `Call initiated — run_id: ${startResult.runId}`,
+        });
 
-          if (isSuccess) {
-            await slackService.sendRecoveryAlert(customerName, mrr);
-          }
-        }, 10000);
+        console.log(`[RevRescue Pipeline] Call started: ${startResult.runId}. Polling for completion...`);
+
+        const finalStatus = await calleService.waitForCompletion(startResult.runId, {
+          pollIntervalMs: 10000,
+          maxWaitMs: 300000,
+          timezone: 'Africa/Lagos',
+        });
+
+        const isSuccess = finalStatus.status === 'COMPLETED';
+        const outcomeText = finalStatus.summary || finalStatus.message || finalStatus.status;
+
+        await store.updateLog(logRecord.id!, {
+          status: isSuccess ? 'recovered' : 'failed',
+          outcome: outcomeText,
+          ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
+        });
+
+        // Send rich Slack notification with full context
+        await slackService.sendCallNotification({
+          customerName,
+          companyName,
+          phone,
+          scenario,
+          mrr,
+          outcome: isSuccess ? 'recovered' : 'failed',
+          transcript: finalStatus.transcript || undefined,
+          callId: finalStatus.runId,
+        });
+
+        console.log(`[RevRescue Pipeline] Call ${finalStatus.status}: ${outcomeText}`);
       } catch (err: any) {
         console.error(`[RevRescue Pipeline Error]: ${err.message}`);
         await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });

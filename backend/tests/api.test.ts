@@ -12,6 +12,6 @@ describe('API Endpoints', () => {
   it('GET /api/playbooks should return playbooks', async () => {
     const res = await request(app).get('/api/playbooks');
     expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBeTruthy();
+    expect(Array.isArray(res.body.data)).toBeTruthy();
   });
 });

@@ -50,7 +50,8 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     : 'Internal Server Error';
 
   res.status(statusCode).json({
-    success: false,
+    code: statusCode,
+    data: null,
     error: message,
     ...(process.env.NODE_ENV !== 'production' && { stack: err.stack }),
   });
