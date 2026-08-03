@@ -8,6 +8,7 @@ import { slackService } from '../services/slackService.js';
 import { config } from '../config/index.js';
 import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
 import { CalleWebhookInput } from '../validators/api.schema.js';
+import { retryQueue } from '../services/retryQueue.js';
 
 // Lazy-init Stripe client — overridable for tests via _overrideStripeClient
 let stripeClient: Stripe | null = null;
@@ -23,6 +24,63 @@ export function _overrideStripeClient(client: Stripe) {
   stripeClient = client;
 }
 
+/** Execute the voice recovery pipeline for a given log record */
+async function executeRecoveryPipeline(logRecord: any, customerName: string, companyName: string, phone: string, scenario: string, mrr: number, finalPrompt: string) {
+  try {
+    console.log(`[RevRescue Pipeline] Starting real CALL-E call to ${phone}...`);
+
+    const startResult = await calleService.startCall({
+      goal: finalPrompt,
+      phone,
+      language: 'English',
+      region: 'NG',
+      timezone: 'Africa/Lagos',
+    });
+
+    await store.updateLog(logRecord.id!, {
+      callRunId: startResult.runId,
+      status: 'in_progress',
+      outcome: `Call initiated — run_id: ${startResult.runId}`,
+    });
+
+    console.log(`[RevRescue Pipeline] Call started: ${startResult.runId}. Polling for completion...`);
+
+    const finalStatus = await calleService.waitForCompletion(startResult.runId, {
+      pollIntervalMs: 10000,
+      maxWaitMs: 300000,
+      timezone: 'Africa/Lagos',
+    });
+
+    const isSuccess = finalStatus.status === 'COMPLETED';
+    const outcomeText = finalStatus.summary || finalStatus.message || finalStatus.status;
+
+    await store.updateLog(logRecord.id!, {
+      status: isSuccess ? 'recovered' : 'failed',
+      outcome: outcomeText,
+      ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
+    });
+
+    await slackService.sendCallNotification({
+      customerName,
+      companyName,
+      phone,
+      scenario,
+      mrr,
+      outcome: isSuccess ? 'recovered' : 'failed',
+      transcript: finalStatus.transcript || undefined,
+      callId: finalStatus.runId,
+    });
+
+    console.log(`[RevRescue Pipeline] Call ${finalStatus.status}: ${outcomeText}`);
+  } catch (err: any) {
+    console.error(`[RevRescue Pipeline Error]: ${err.message}`);
+    await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
+
+    // Enqueue for retry (#7)
+    retryQueue.enqueue(logRecord.id!, { goal: finalPrompt, phone, language: 'English', region: 'NG', timezone: 'Africa/Lagos' }, err.message);
+  }
+}
+
 export const handleStripeWebhook = async (req: Request, res: Response) => {
   const sig = req.headers['stripe-signature'];
 
@@ -33,8 +91,6 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   // ── Step 1: Cryptographic signature verification ──
   let event: Stripe.Event;
   try {
-    // req.body is a raw Buffer thanks to express.raw() middleware.
-    // Stripe SDK accepts both Buffer and string.
     const rawBody = Buffer.isBuffer(req.body)
       ? req.body
       : Buffer.from(typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
@@ -50,7 +106,7 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
 
   console.log(`[Stripe Webhook Verified]: Event ID: ${event.id} | Type: ${event.type}`);
 
-  // ── Step 2: Idempotency check — skip if this event was already processed ──
+  // ── Step 2: Idempotency check ──
   const alreadyProcessed = await store.hasEventBeenProcessed(event.id);
   if (alreadyProcessed) {
     console.log(`[Idempotency] Event ${event.id} already processed. Returning 200 OK.`);
@@ -63,8 +119,10 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   let phone = '+1 (555) 019-2831';
   let mrr = 500;
   let scenario = 'payment_failed';
+  let isPaymentFailed = false;
 
   if (event.type === 'invoice.payment_failed') {
+    isPaymentFailed = true;
     scenario = 'payment_failed';
     const invoice = event.data?.object as Stripe.Invoice;
     customerName = invoice.customer_name || invoice.customer_email || customerName;
@@ -78,7 +136,23 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     mrr = firstItem?.plan?.amount ? firstItem.plan.amount / 100 : mrr;
   }
 
-  // ── Step 4: A/B Test Playbook Selection ──
+  // ── Step 4: Fetch missing phone from Stripe API (#2) ──
+  if (phone === '+1 (555) 019-2831' && event.type === 'invoice.payment_failed') {
+    try {
+      const invoice = event.data?.object as Stripe.Invoice;
+      const customerId = typeof invoice.customer === 'string' ? invoice.customer : (invoice.customer as any)?.id;
+      if (customerId) {
+        const customer = await getStripe().customers.retrieve(customerId) as Stripe.Customer;
+        if (!customer.deleted && customer.phone) {
+          phone = customer.phone;
+        }
+      }
+    } catch (err: any) {
+      console.warn(`[Stripe] Failed to fetch customer phone: ${err.message}`);
+    }
+  }
+
+  // ── Step 5: A/B Test Playbook Selection ──
   const playbook = await playbookService.selectActivePlaybookVariant(scenario);
 
   const prompt = getPromptForScenario(scenario, {
@@ -90,10 +164,10 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   });
 
   const finalPrompt = playbook
-    ? `${playbook.prompt_template}\n\nContext:\n${prompt}`
+    ? `${playbook.prompt_template}\\n\\nContext:\\n${prompt}`
     : prompt;
 
-  // ── Step 5: Persist log with the Stripe event ID for idempotency ──
+  // ── Step 6: Persist log with timestamps (#10) ──
   const logRecord = await store.addLog({
     customerName,
     companyName,
@@ -105,81 +179,45 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     stripeEventId: event.id
   } as any);
 
-  // ── Step 6: Fire-and-forget CALL-E pipeline (async, non-blocking) ──
-  if (process.env.NODE_ENV !== 'test') {
-    (async () => {
-      try {
-        console.log(`[RevRescue Pipeline] Starting real CALL-E call to ${phone}...`);
+  // ── Step 7: Delay payment_failed calls by 12-24 hours (#1) ──
+  if (isPaymentFailed && process.env.NODE_ENV !== 'test') {
+    const delayMs = config.paymentFailedDelayHours * 60 * 60 * 1000;
+    console.log(`[RevRescue Pipeline] Payment failed — delaying call by ${config.paymentFailedDelayHours} hours. Event: ${event.id}`);
 
-        const startResult = await calleService.startCall({
-          goal: finalPrompt,
-          phone,
-          language: 'English',
-          region: 'NG',
-          timezone: 'Africa/Lagos',
-        });
+    await store.updateLog(logRecord.id!, {
+      status: 'scheduled',
+      outcome: `Call scheduled in ${config.paymentFailedDelayHours} hours`,
+    });
 
-        await store.updateLog(logRecord.id!, {
-          callRunId: startResult.runId,
-          status: 'in_progress',
-          outcome: `Call initiated — run_id: ${startResult.runId}`,
-        });
-
-        console.log(`[RevRescue Pipeline] Call started: ${startResult.runId}. Polling for completion...`);
-
-        const finalStatus = await calleService.waitForCompletion(startResult.runId, {
-          pollIntervalMs: 10000,
-          maxWaitMs: 300000,
-          timezone: 'Africa/Lagos',
-        });
-
-        const isSuccess = finalStatus.status === 'COMPLETED';
-        const outcomeText = finalStatus.summary || finalStatus.message || finalStatus.status;
-
-        await store.updateLog(logRecord.id!, {
-          status: isSuccess ? 'recovered' : 'failed',
-          outcome: outcomeText,
-          ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
-        });
-
-        // Send rich Slack notification with full context
-        await slackService.sendCallNotification({
-          customerName,
-          companyName,
-          phone,
-          scenario,
-          mrr,
-          outcome: isSuccess ? 'recovered' : 'failed',
-          transcript: finalStatus.transcript || undefined,
-          callId: finalStatus.runId,
-        });
-
-        console.log(`[RevRescue Pipeline] Call ${finalStatus.status}: ${outcomeText}`);
-      } catch (err: any) {
-        console.error(`[RevRescue Pipeline Error]: ${err.message}`);
-        await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
-      }
-    })();
+    setTimeout(() => {
+      executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt);
+    }, delayMs);
+  } else if (process.env.NODE_ENV !== 'test') {
+    // ── Subscription canceled: execute immediately ──
+    executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt);
   }
 
-  // ── Always return 200 immediately to prevent Stripe retries ──
+  // ── Always return 200 immediately ──
   res.status(200).json({
     success: true,
-    message: `RevRescue Voice Agent triggered for ${customerName}`,
+    message: isPaymentFailed
+      ? `RevRescue Voice Agent scheduled for ${customerName} (delay: ${config.paymentFailedDelayHours}h)`
+      : `RevRescue Voice Agent triggered for ${customerName}`,
     data: {
       received: true,
-      recordId: logRecord.id
+      recordId: logRecord.id,
+      scheduled: isPaymentFailed,
+      delayHours: isPaymentFailed ? config.paymentFailedDelayHours : 0,
     }
   });
 };
 
-// ── CALL-E Webhook: Receives real-time call status updates ──
+// ── CALL-E Webhook ──
 export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Response) => {
   const payload = req.body as CalleWebhookInput;
 
   console.log(`[CALL-E Webhook] Received: call_id=${payload.call_id} status=${payload.status}`);
 
-  // Find the log record by callRunId (the run_id or call_id)
   const logs = await store.getLogs();
   const logRecord = logs.find(
     (log) => log.callRunId === payload.call_id || log.callRunId === payload.run_id
@@ -190,7 +228,6 @@ export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Re
     return res.status(200).json({ success: true, message: 'No matching log found', data: { received: true } });
   }
 
-  // Map terminal status to our internal status
   const terminalStatuses = ['COMPLETED', 'FAILED', 'NO_ANSWER', 'DECLINED', 'CANCELED', 'CANCELLED', 'VOICEMAIL', 'BUSY', 'EXPIRED'];
   const upperStatus = payload.status.toUpperCase();
   const isTerminal = terminalStatuses.includes(upperStatus);
@@ -198,14 +235,12 @@ export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Re
   const isSuccess = upperStatus === 'COMPLETED';
   const outcomeText = payload.summary || payload.extracted_data?.outcome || payload.status;
 
-  // Update the log record
   await store.updateLog(logRecord.id!, {
     status: isSuccess ? 'recovered' : isTerminal ? 'failed' : 'in_progress',
     outcome: outcomeText,
     ...(payload.transcript ? { prompt: payload.transcript } : {}),
   });
 
-  // Send Slack notification on terminal status
   if (isTerminal) {
     const outcome = isSuccess ? 'recovered' : 'failed';
     await slackService.sendCallNotification({
