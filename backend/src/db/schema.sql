@@ -11,5 +11,14 @@ CREATE TABLE IF NOT EXISTS recovery_logs (
     outcome TEXT,
     churn_reason TEXT,
     prompt TEXT,
+    stripe_event_id VARCHAR(255),
     timestamp TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Index for idempotency lookups
+CREATE INDEX IF NOT EXISTS idx_recovery_logs_stripe_event_id
+    ON recovery_logs (stripe_event_id);
+
+-- Index for status-based queries (dashboard metrics)
+CREATE INDEX IF NOT EXISTS idx_recovery_logs_status
+    ON recovery_logs (status);

@@ -21,6 +21,7 @@ export interface LogRecord {
   timestamp?: string;
   prompt?: string;
   variantId?: string;
+  stripeEventId?: string;
 }
 
 export interface Metrics {
@@ -49,13 +50,14 @@ class RecoveryStore {
     try {
       const query = `
         INSERT INTO recovery_logs 
-        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt, variant_id) 
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt, variant_id, stripe_event_id) 
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *;
       `;
       const values = [
         newRecord.id, newRecord.customerName, newRecord.companyName, newRecord.phone, 
-        newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt, newRecord.variantId
+        newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt, newRecord.variantId,
+        newRecord.stripeEventId || null
       ];
 
       const result = await pool.query(query, values);
@@ -86,7 +88,8 @@ class RecoveryStore {
         phone: 'phone',
         scenario: 'scenario',
         mrr: 'mrr',
-        variantId: 'variant_id'
+        variantId: 'variant_id',
+        stripeEventId: 'stripe_event_id'
       };
 
       for (const [key, val] of Object.entries(updates)) {
@@ -125,6 +128,20 @@ class RecoveryStore {
       return memLog;
     }
     return undefined;
+  }
+
+  async hasEventBeenProcessed(stripeEventId: string): Promise<boolean> {
+    try {
+      const result = await pool.query(
+        'SELECT 1 FROM recovery_logs WHERE stripe_event_id = $1 LIMIT 1',
+        [stripeEventId]
+      );
+      if (result.rows.length > 0) return true;
+    } catch (err: any) {
+      console.warn('[RecoveryStore idempotency check warning]:', err.message);
+    }
+    // Fallback: check in-memory
+    return this.inMemoryLogs.some((l) => l.stripeEventId === stripeEventId);
   }
 
   async getLogs(): Promise<LogRecord[]> {
@@ -204,7 +221,8 @@ class RecoveryStore {
       churnReason: row.churn_reason,
       timestamp: row.timestamp,
       prompt: row.prompt,
-      variantId: row.variant_id
+      variantId: row.variant_id,
+      stripeEventId: row.stripe_event_id
     };
   }
 }
