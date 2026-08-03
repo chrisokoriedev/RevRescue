@@ -49,7 +49,7 @@ router.get('/', asyncErrorWrapper(async (_req: Request, res: Response) => {
  * DELETE /api-keys/:id — Revoke an API key
  */
 router.delete('/:id', asyncErrorWrapper(async (req: Request, res: Response) => {
-  const revoked = await apiKeyService.revokeKey(req.params.id);
+  const revoked = await apiKeyService.revokeKey(req.params.id as string);
   if (!revoked) {
     throw new AppError('API key not found', 404);
   }
@@ -60,7 +60,7 @@ router.delete('/:id', asyncErrorWrapper(async (req: Request, res: Response) => {
  * POST /api-keys/validate — Validate an API key
  */
 router.post('/validate', asyncErrorWrapper(async (req: Request, res: Response) => {
-  const { key } = req.body;
+  const { key } = req.body as { key?: string };
   if (!key) {
     throw new AppError('Key is required', 400);
   }

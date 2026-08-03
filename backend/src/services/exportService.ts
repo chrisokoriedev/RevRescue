@@ -99,10 +99,12 @@ export class ExportService {
     let recoveredMRR = 0;
 
     for (const log of logs) {
-      byStatus[log.status] = (byStatus[log.status] || 0) + 1;
-      byScenario[log.scenario] = (byScenario[log.scenario] || 0) + 1;
+      const status = log.status || 'unknown';
+      const scenario = log.scenario || 'unknown';
+      byStatus[status] = (byStatus[status] || 0) + 1;
+      byScenario[scenario] = (byScenario[scenario] || 0) + 1;
       totalMRR += log.mrr || 0;
-      if (log.status === 'recovered') {
+      if (status === 'recovered') {
         recoveredMRR += log.mrr || 0;
       }
     }

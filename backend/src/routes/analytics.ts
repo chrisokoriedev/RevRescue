@@ -25,7 +25,7 @@ router.get('/variants', asyncErrorWrapper(async (req: Request, res: Response) =>
  * GET /analytics/winner/:scenario — Get winning variant for a scenario
  */
 router.get('/winner/:scenario', asyncErrorWrapper(async (req: Request, res: Response) => {
-  const winner = await analyticsService.getWinningVariant(req.params.scenario);
+  const winner = await analyticsService.getWinningVariant(req.params.scenario as string);
   if (!winner) {
     return res.status(404).json({
       success: false,
