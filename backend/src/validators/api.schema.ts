@@ -56,3 +56,39 @@ export const triggerCallSchema = z.object({
 });
 
 export type TriggerCallInput = z.infer<typeof triggerCallSchema>;
+
+// ── CALL-E Webhook Callback Body ──
+export const calleWebhookSchema = z.object({
+  call_id: z.string().min(1, 'call_id is required'),
+  run_id: z.string().optional(),
+  status: z.enum([
+    'COMPLETED', 'FAILED', 'NO_ANSWER', 'DECLINED',
+    'CANCELED', 'CANCELLED', 'VOICEMAIL', 'BUSY', 'EXPIRED',
+    'completed', 'failed', 'no_answer', 'declined',
+    'canceled', 'cancelled', 'voicemail', 'busy', 'expired',
+  ], {
+    message: 'Invalid call status',
+  }),
+  duration_seconds: z.number().nonnegative().optional(),
+  transcript: z.string().optional(),
+  summary: z.string().optional(),
+  outcome: z.object({
+    task_completed: z.boolean().optional(),
+    completion_confidence: z.object({
+      score: z.number().min(0).max(1).optional(),
+      label: z.string().optional(),
+    }).optional(),
+    evidence: z.array(z.string()).optional(),
+  }).optional(),
+  extracted_data: z.object({
+    outcome: z.string().optional(),
+    churn_reason: z.string().optional(),
+  }).optional(),
+  customer_name: z.string().optional(),
+  company_name: z.string().optional(),
+  phone: z.string().optional(),
+  scenario: z.string().optional(),
+  mrr: z.number().optional(),
+});
+
+export type CalleWebhookInput = z.infer<typeof calleWebhookSchema>;

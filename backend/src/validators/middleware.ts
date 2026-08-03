@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodSchema, ZodError } from 'zod';
+import { AppError } from '../middleware/errorHandler.js';
 
 /**
  * Express middleware factory that validates req.body, req.params, or req.query
@@ -16,13 +17,13 @@ export function validateBody(schema: ZodSchema) {
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        return res.status(400).json({
-          error: 'Validation failed',
-          details: err.issues.map((e: any) => ({
-            field: e.path?.join('.') || '',
-            message: e.message,
-          })),
+        const errors: Record<string, string[]> = {};
+        err.issues.forEach(e => {
+          const field = e.path?.join('.') || 'root';
+          if (!errors[field]) errors[field] = [];
+          errors[field].push(e.message);
         });
+        return next(new AppError('Validation failed', 400, true, errors));
       }
       next(err);
     }
@@ -36,13 +37,13 @@ export function validateParams(schema: ZodSchema) {
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        return res.status(400).json({
-          error: 'Invalid route parameters',
-          details: err.issues.map((e: any) => ({
-            field: e.path?.join('.') || '',
-            message: e.message,
-          })),
+        const errors: Record<string, string[]> = {};
+        err.issues.forEach(e => {
+          const field = e.path?.join('.') || 'root';
+          if (!errors[field]) errors[field] = [];
+          errors[field].push(e.message);
         });
+        return next(new AppError('Invalid route parameters', 400, true, errors));
       }
       next(err);
     }
@@ -56,13 +57,13 @@ export function validateQuery(schema: ZodSchema) {
       next();
     } catch (err) {
       if (err instanceof ZodError) {
-        return res.status(400).json({
-          error: 'Invalid query parameters',
-          details: err.issues.map((e: any) => ({
-            field: e.path?.join('.') || '',
-            message: e.message,
-          })),
+        const errors: Record<string, string[]> = {};
+        err.issues.forEach(e => {
+          const field = e.path?.join('.') || 'root';
+          if (!errors[field]) errors[field] = [];
+          errors[field].push(e.message);
         });
+        return next(new AppError('Invalid query parameters', 400, true, errors));
       }
       next(err);
     }

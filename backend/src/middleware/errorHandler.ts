@@ -4,11 +4,13 @@ import { Request, Response, NextFunction, ErrorRequestHandler } from 'express';
 export class AppError extends Error {
   public readonly statusCode: number;
   public readonly isOperational: boolean;
+  public readonly errors?: Record<string, string[]>;
 
-  constructor(message: string, statusCode: number = 500, isOperational = true) {
+  constructor(message: string, statusCode: number = 500, isOperational = true, errors?: Record<string, string[]>) {
     super(message);
     this.statusCode = statusCode;
     this.isOperational = isOperational;
+    this.errors = errors;
     Object.setPrototypeOf(this, AppError.prototype);
   }
 }
@@ -49,10 +51,19 @@ export const globalErrorHandler: ErrorRequestHandler = (err, _req, res, _next) =
     ? err.message
     : 'Internal Server Error';
 
-  res.status(statusCode).json({
-    code: statusCode,
-    data: null,
-    error: message,
-    ...(process.env.NODE_ENV !== 'production' && { stack: err.stack }),
-  });
+  const errors = err instanceof AppError ? err.errors : undefined;
+
+  const response: any = {
+    success: false,
+    message: message,
+  };
+
+  if (errors) {
+    response.errors = errors;
+  } else if (process.env.NODE_ENV !== 'production' && !isOperational) {
+    response.errors = { server: [err.message] };
+    response.stack = err.stack;
+  }
+
+  res.status(statusCode).json(response);
 };

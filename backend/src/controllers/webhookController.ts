@@ -6,6 +6,8 @@ import { store } from '../services/recoveryStore.js';
 import { playbookService } from '../services/playbookService.js';
 import { slackService } from '../services/slackService.js';
 import { config } from '../config/index.js';
+import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
+import { CalleWebhookInput } from '../validators/api.schema.js';
 
 // Lazy-init Stripe client — overridable for tests via _overrideStripeClient
 let stripeClient: Stripe | null = null;
@@ -25,7 +27,7 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   const sig = req.headers['stripe-signature'];
 
   if (!sig) {
-    return res.status(400).json({ error: 'Webhook Error: Missing stripe-signature header' });
+    return res.status(400).json({ success: false, message: 'Webhook Error: Missing stripe-signature header' });
   }
 
   // ── Step 1: Cryptographic signature verification ──
@@ -43,7 +45,7 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     );
   } catch (err: any) {
     console.error(`[Webhook Signature Verification FAILED]: ${err.message}`);
-    return res.status(400).json({ error: `Webhook Error: ${err.message}` });
+    return res.status(400).json({ success: false, message: `Webhook Error: ${err.message}` });
   }
 
   console.log(`[Stripe Webhook Verified]: Event ID: ${event.id} | Type: ${event.type}`);
@@ -52,7 +54,7 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   const alreadyProcessed = await store.hasEventBeenProcessed(event.id);
   if (alreadyProcessed) {
     console.log(`[Idempotency] Event ${event.id} already processed. Returning 200 OK.`);
-    return res.status(200).json({ received: true, message: 'Event already processed' });
+    return res.status(200).json({ success: true, message: 'Event already processed', data: { received: true } });
   }
 
   // ── Step 3: Route to the correct churn workflow ──
@@ -162,8 +164,70 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
 
   // ── Always return 200 immediately to prevent Stripe retries ──
   res.status(200).json({
-    received: true,
+    success: true,
     message: `RevRescue Voice Agent triggered for ${customerName}`,
-    recordId: logRecord.id
+    data: {
+      received: true,
+      recordId: logRecord.id
+    }
   });
 };
+
+// ── CALL-E Webhook: Receives real-time call status updates ──
+export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Response) => {
+  const payload = req.body as CalleWebhookInput;
+
+  console.log(`[CALL-E Webhook] Received: call_id=${payload.call_id} status=${payload.status}`);
+
+  // Find the log record by callRunId (the run_id or call_id)
+  const logs = await store.getLogs();
+  const logRecord = logs.find(
+    (log) => log.callRunId === payload.call_id || log.callRunId === payload.run_id
+  );
+
+  if (!logRecord) {
+    console.warn(`[CALL-E Webhook] No log found for call_id=${payload.call_id}. Skipping update.`);
+    return res.status(200).json({ success: true, message: 'No matching log found', data: { received: true } });
+  }
+
+  // Map terminal status to our internal status
+  const terminalStatuses = ['COMPLETED', 'FAILED', 'NO_ANSWER', 'DECLINED', 'CANCELED', 'CANCELLED', 'VOICEMAIL', 'BUSY', 'EXPIRED'];
+  const upperStatus = payload.status.toUpperCase();
+  const isTerminal = terminalStatuses.includes(upperStatus);
+
+  const isSuccess = upperStatus === 'COMPLETED';
+  const outcomeText = payload.summary || payload.extracted_data?.outcome || payload.status;
+
+  // Update the log record
+  await store.updateLog(logRecord.id!, {
+    status: isSuccess ? 'recovered' : isTerminal ? 'failed' : 'in_progress',
+    outcome: outcomeText,
+    ...(payload.transcript ? { prompt: payload.transcript } : {}),
+  });
+
+  // Send Slack notification on terminal status
+  if (isTerminal) {
+    const outcome = isSuccess ? 'recovered' : 'failed';
+    await slackService.sendCallNotification({
+      customerName: logRecord.customerName,
+      companyName: logRecord.companyName,
+      phone: logRecord.phone,
+      scenario: logRecord.scenario,
+      mrr: logRecord.mrr,
+      outcome,
+      transcript: payload.transcript || undefined,
+      callDuration: payload.duration_seconds || undefined,
+      callId: payload.call_id,
+    });
+
+    console.log(`[CALL-E Webhook] Call ${payload.status}: ${outcomeText}`);
+  }
+
+  res.status(200).json({
+    success: true,
+    message: `Call ${payload.status} for ${logRecord.customerName}`,
+    data: {
+      received: true
+    }
+  });
+});

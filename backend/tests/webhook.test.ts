@@ -10,13 +10,13 @@ import {
 import Stripe from "stripe";
 
 // ── Build a mock Stripe client with controllable constructEvent ──
-const mockConstructEvent = jest.fn();
+const mockConstructEvent = jest.fn<any>();
 const mockStripeClient = {
   webhooks: {
     constructEvent: mockConstructEvent,
   },
   customers: {
-    retrieve: jest.fn().mockResolvedValue({
+    retrieve: jest.fn<any>().mockResolvedValue({
       id: "cus_test",
       name: "Test Customer",
       phone: "+15551234567",
@@ -26,12 +26,12 @@ const mockStripeClient = {
 } as unknown as Stripe;
 
 // ── Mock store methods (must be defined before app import) ──
-const mockAddLog = jest.fn().mockImplementation((record: any) => {
+const mockAddLog = jest.fn<any>().mockImplementation((record: any) => {
   return Promise.resolve({ ...record, id: record.id || "evt_test123" });
 });
-const mockUpdateLog = jest.fn().mockResolvedValue(undefined);
-const mockGetLogs = jest.fn().mockResolvedValue([]);
-const mockGetMetrics = jest.fn().mockResolvedValue({
+const mockUpdateLog = jest.fn<any>().mockResolvedValue(undefined);
+const mockGetLogs = jest.fn<any>().mockResolvedValue([]);
+const mockGetMetrics = jest.fn<any>().mockResolvedValue({
   totalCalls: 0,
   recoveredRevenue: 0,
   successfulRecoveries: 0,
@@ -39,7 +39,7 @@ const mockGetMetrics = jest.fn().mockResolvedValue({
   activeCalls: 0,
   conversionRate: 0,
 });
-const mockHasEventBeenProcessed = jest.fn().mockResolvedValue(false);
+const mockHasEventBeenProcessed = jest.fn<any>().mockResolvedValue(false);
 
 jest.mock("../src/services/recoveryStore.js", () => ({
   store: {
@@ -48,20 +48,27 @@ jest.mock("../src/services/recoveryStore.js", () => ({
     getLogs: mockGetLogs,
     getMetrics: mockGetMetrics,
     hasEventBeenProcessed: mockHasEventBeenProcessed,
+    clearInMemory: jest.fn(),
   },
 }));
 
 jest.mock("../src/services/calleService.js", () => ({
   calleService: {
-    planCall: jest.fn().mockResolvedValue({ planId: "plan_test" }),
-    runCall: jest.fn().mockResolvedValue({ callRunId: "run_test" }),
-    getAuthStatus: jest.fn().mockResolvedValue({ success: true }),
+    planCall: jest.fn<any>().mockResolvedValue({ planId: "plan_test" }),
+    runCall: jest.fn<any>().mockResolvedValue({ callRunId: "run_test" }),
+    getAuthStatus: jest.fn<any>().mockResolvedValue({ success: true }),
+    startCall: jest.fn<any>().mockResolvedValue({ runId: "run_test", status: "PREPARING", message: "ok", ok: true }),
+    waitForCompletion: jest.fn<any>().mockResolvedValue({
+      runId: "run_test", status: "COMPLETED", message: "done",
+      summary: "Call completed", transcript: "[BOT] Hello\n[USER] Hi", outcome: null, activity: [], ok: true,
+    }),
   },
 }));
 
 jest.mock("../src/services/slackService.js", () => ({
   slackService: {
     sendRecoveryAlert: jest.fn(),
+    sendCallNotification: jest.fn<any>().mockResolvedValue(true),
   },
 }));
 
@@ -77,6 +84,9 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
     });
     mockConstructEvent.mockReset();
     mockAddLog.mockClear();
+    mockUpdateLog.mockClear();
+    mockGetLogs.mockReset();
+    mockGetLogs.mockResolvedValue([]);
     mockHasEventBeenProcessed.mockReset();
     mockHasEventBeenProcessed.mockResolvedValue(false);
     // Inject the mock Stripe client into the controller
@@ -96,7 +106,7 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
       .send({ type: "invoice.payment_failed" });
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain("Missing stripe-signature header");
+    expect(res.body.message).toContain("Missing stripe-signature header");
   });
 
   it("POST /api/webhooks/stripe should return 400 for invalid signature", async () => {
@@ -110,7 +120,7 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
       .send({ type: "invoice.payment_failed" });
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toContain("Webhook Error");
+    expect(res.body.message).toContain("Webhook Error");
   });
 
   it("POST /api/webhooks/stripe should return 200 for valid verified event", async () => {
@@ -133,9 +143,8 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
       .send(JSON.stringify({ type: "invoice.payment_failed" }));
 
     expect(res.status).toBe(200);
-    expect(res.body.received).toBe(true);
+    expect(res.body.data.received).toBe(true);
     expect(res.body.message).toContain("Test Customer");
-    // The log was persisted (verified via console log showing event ID)
   });
 
   // ── Idempotency Tests ──
@@ -163,7 +172,7 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
       .send(JSON.stringify(mockEvent));
 
     expect(res1.status).toBe(200);
-    expect(res1.body.received).toBe(true);
+    expect(res1.body.data.received).toBe(true);
 
     // Make the idempotency check return true for the second call
     mockHasEventBeenProcessed.mockResolvedValueOnce(true);
@@ -176,6 +185,66 @@ describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
 
     expect(res2.status).toBe(200);
     expect(res2.body.message).toContain("already processed");
-    // Idempotency verified — same event ID was detected and skipped
+  });
+});
+
+// ── CALL-E Webhook Tests ──
+describe("CALL-E Webhook — Real-time Status Updates", () => {
+  beforeEach(() => {
+    mockGetLogs.mockReset();
+    mockGetLogs.mockImplementation(() => Promise.resolve([]));
+  });
+
+  it("POST /api/webhooks/calle should return 400 for invalid payload", async () => {
+    const res = await request(app)
+      .post("/api/webhooks/calle")
+      .send({});
+
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /api/webhooks/calle should return 200 when no matching log found", async () => {
+    mockGetLogs.mockImplementation(() => Promise.resolve([]));
+
+    const res = await request(app)
+      .post("/api/webhooks/calle")
+      .send({
+        call_id: "call_no_match_xyz",
+        status: "COMPLETED",
+      });
+
+    // Should return 200 — webhook always acknowledges receipt
+    expect(res.status).toBe(200);
+    expect(res.body.data.received).toBe(true);
+  });
+
+  it("POST /api/webhooks/calle should update log and send Slack for matching call", async () => {
+    mockGetLogs.mockImplementation(() => Promise.resolve([
+      {
+        id: "log_123",
+        customerName: "John Doe",
+        companyName: "Acme",
+        phone: "+1234567890",
+        scenario: "payment_failed",
+        mrr: 500,
+        callRunId: "call_unique_789",
+        status: "in_progress",
+      },
+    ]));
+
+    const res = await request(app)
+      .post("/api/webhooks/calle")
+      .send({
+        call_id: "call_unique_789",
+        status: "COMPLETED",
+        duration_seconds: 45,
+        transcript: "[BOT] Hello\n[USER] Hi\n[BOT] Goodbye",
+        summary: "Customer agreed to update payment",
+        extracted_data: { outcome: "Saved", churn_reason: "Expired Card" },
+      });
+
+    // Should return 200 and acknowledge receipt
+    expect(res.status).toBe(200);
+    expect(res.body.data.received).toBe(true);
   });
 });

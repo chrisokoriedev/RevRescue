@@ -6,26 +6,87 @@ import { playbookService } from '../services/playbookService.js';
 import { slackService } from '../services/slackService.js';
 import { TriggerCallInput } from '../validators/api.schema.js';
 import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
+import { paginate, ALLOWED_LOG_SORT_FIELDS } from '../utils/pagination.js';
 
 export const getMetrics = asyncErrorWrapper(async (req: Request, res: Response) => {
   const metrics = await store.getMetrics();
-  res.status(200).json({ code: 200, data: metrics, error: null });
+  res.status(200).json({ success: true, message: 'Metrics retrieved successfully', data: metrics });
 });
 
 export const getLogs = asyncErrorWrapper(async (req: Request, res: Response) => {
   const logs = await store.getLogs();
-  res.status(200).json({ code: 200, data: logs, error: null });
+
+  // ── Filtering ──
+  let filtered = [...logs];
+  
+  const { status, scenario, search, sortBy, order, dateFrom, dateTo } = req.query as any;
+  const page = parseInt(req.query.page as string) || 1;
+  const limit = Math.min(parseInt(req.query.limit as string) || 20, 100);
+
+  if (status) {
+    filtered = filtered.filter(log => log.status === status);
+  }
+  if (scenario) {
+    filtered = filtered.filter(log => log.scenario === scenario);
+  }
+  if (search) {
+    const q = search.toLowerCase();
+    filtered = filtered.filter(log =>
+      (log.customerName || '').toLowerCase().includes(q) ||
+      (log.companyName || '').toLowerCase().includes(q) ||
+      (log.phone || '').includes(q)
+    );
+  }
+
+  // ── Date range filtering ──
+  if (dateFrom) {
+    const from = new Date(dateFrom).getTime();
+    filtered = filtered.filter(log => {
+      const ts = log.timestamp ? new Date(log.timestamp).getTime() : 0;
+      return ts >= from;
+    });
+  }
+  if (dateTo) {
+    const to = new Date(dateTo).getTime();
+    filtered = filtered.filter(log => {
+      const ts = log.timestamp ? new Date(log.timestamp).getTime() : 0;
+      return ts <= to;
+    });
+  }
+
+  // ── Sorting (whitelist prevents arbitrary field access) ──
+  const sortKey = ALLOWED_LOG_SORT_FIELDS.includes(sortBy) ? sortBy : 'timestamp';
+  
+  filtered.sort((a, b) => {
+    const aVal = a[sortKey as keyof typeof a];
+    const bVal = b[sortKey as keyof typeof b];
+    if (aVal == null && bVal == null) return 0;
+    if (aVal == null) return 1;
+    if (bVal == null) return -1;
+    if (aVal < bVal) return order === 'asc' ? -1 : 1;
+    if (aVal > bVal) return order === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  // ── Pagination ──
+  const result = paginate(filtered, page, limit);
+
+  res.status(200).json({
+    success: true,
+    message: 'Logs retrieved successfully',
+    ...result,
+  });
 });
 
 export const getCalleStatus = asyncErrorWrapper(async (req: Request, res: Response) => {
   const status = await calleService.getAuthStatus();
-  res.status(200).json({ code: 200, data: status, error: null });
+  res.status(200).json({ success: true, message: 'Call-E status retrieved successfully', data: status });
 });
 
 export const previewPrompt = asyncErrorWrapper(async (req: Request, res: Response) => {
   const { scenario, customerName, companyName, mrr, planName } = req.body;
   const prompt = getPromptForScenario(scenario, { customerName, companyName, mrr, planName });
-  res.status(200).json({ code: 200, data: { prompt }, error: null });
+  res.status(200).json({ success: true, message: 'Prompt preview generated', data: { prompt } });
 });
 
 // ── Simulator: Manually trigger a real CALL-E call (bypasses Stripe) ──
@@ -47,7 +108,7 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
   });
 
   const finalPrompt = playbook
-    ? `${playbook.prompt_template}\n\nContext:\n${prompt}`
+    ? `${playbook.prompt_template}\\n\\nContext:\\n${prompt}`
     : prompt;
 
   // Persist log
@@ -67,7 +128,6 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
       try {
         console.log(`[Simulator] Starting real CALL-E call to ${phone}...`);
 
-        // Start the call (includes planning + execution)
         const startResult = await calleService.startCall({
           goal: finalPrompt,
           phone,
@@ -84,14 +144,12 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
 
         console.log(`[Simulator] Call started: ${startResult.runId}. Polling for completion...`);
 
-        // Poll until terminal status (max 5 minutes)
         const finalStatus = await calleService.waitForCompletion(startResult.runId, {
           pollIntervalMs: 10000,
           maxWaitMs: 300000,
           timezone: 'Africa/Lagos',
         });
 
-        // Update log with final result
         const outcomeText = finalStatus.summary || finalStatus.message || finalStatus.status;
         const callCompleted = finalStatus.status === 'COMPLETED';
         await store.updateLog(logRecord.id!, {
@@ -100,7 +158,6 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
           ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
         });
 
-        // Send Slack notification
         await slackService.sendCallNotification({
           customerName,
           companyName,
@@ -109,7 +166,7 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
           mrr,
           outcome: callCompleted ? 'recovered' : 'failed',
           transcript: finalStatus.transcript || undefined,
-          callId: finalStatus.runId,
+          callId: startResult.runId,
         });
 
         console.log(`[Simulator] Call ${finalStatus.status}: ${outcomeText}`);
@@ -121,11 +178,10 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
   }
 
   res.status(202).json({
-    code: 202,
+    success: true,
+    message: 'Simulation started — real CALL-E call in progress',
     data: {
-      message: 'Simulation started — real CALL-E call in progress',
       logId: logRecord.id,
-    },
-    error: null
+    }
   });
 });

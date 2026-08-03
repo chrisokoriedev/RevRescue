@@ -144,6 +144,11 @@ class RecoveryStore {
     return this.inMemoryLogs.some((l) => l.stripeEventId === stripeEventId);
   }
 
+  /** Clear in-memory store (for tests) */
+  clearInMemory(): void {
+    this.inMemoryLogs = [];
+  }
+
   async getLogs(): Promise<LogRecord[]> {
     try {
       const result = await pool.query('SELECT * FROM recovery_logs ORDER BY timestamp DESC LIMIT 100;');

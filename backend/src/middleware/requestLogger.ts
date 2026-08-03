@@ -26,7 +26,7 @@ function formatDuration(ms: number): string {
 
 /**
  * Structured request logger middleware.
- * Logs: [timestamp] METHOD /path STATUS duration
+ * Logs: [timestamp] [request-id] METHOD /path STATUS duration
  *
  * Skips logging for /health in production to reduce noise.
  */
@@ -45,12 +45,14 @@ export function requestLogger(req: Request, res: Response, next: NextFunction) {
     const status = res.statusCode;
     const method = req.method;
     const path = req.originalUrl || req.url;
+    const reqId = (req as any).requestId || '-';
 
     const color = statusColor(status);
     const durationStr = formatDuration(duration);
 
     console.log(
       `${c.dim}[${timestamp}]${c.reset} ` +
+      `${c.cyan}${reqId.substring(0, 8)}${c.reset} ` +
       `${c.bold}${method}${c.reset} ` +
       `${path} ` +
       `${color}${status}${c.reset} ` +
