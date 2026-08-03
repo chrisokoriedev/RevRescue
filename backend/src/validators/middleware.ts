@@ -18,8 +18,8 @@ export function validateBody(schema: ZodSchema) {
       if (err instanceof ZodError) {
         return res.status(400).json({
           error: 'Validation failed',
-          details: err.errors.map((e) => ({
-            field: e.path.join('.'),
+          details: err.issues.map((e: any) => ({
+            field: e.path?.join('.') || '',
             message: e.message,
           })),
         });
@@ -38,8 +38,8 @@ export function validateParams(schema: ZodSchema) {
       if (err instanceof ZodError) {
         return res.status(400).json({
           error: 'Invalid route parameters',
-          details: err.errors.map((e) => ({
-            field: e.path.join('.'),
+          details: err.issues.map((e: any) => ({
+            field: e.path?.join('.') || '',
             message: e.message,
           })),
         });
@@ -58,8 +58,8 @@ export function validateQuery(schema: ZodSchema) {
       if (err instanceof ZodError) {
         return res.status(400).json({
           error: 'Invalid query parameters',
-          details: err.errors.map((e) => ({
-            field: e.path.join('.'),
+          details: err.issues.map((e: any) => ({
+            field: e.path?.join('.') || '',
             message: e.message,
           })),
         });
