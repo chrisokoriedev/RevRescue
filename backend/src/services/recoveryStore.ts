@@ -1,10 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import pkg from 'pg';
-const { Pool } = pkg;
-
-const pool = process.env.NODE_ENV === 'test' 
-  ? { query: async () => ({ rows: [] }) } as any 
-  : new Pool({ connectionString: process.env.DATABASE_URL });
+import { pool } from '../db/pool.js';
 
 export interface LogRecord {
   id?: string;

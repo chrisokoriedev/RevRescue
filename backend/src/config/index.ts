@@ -63,6 +63,9 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev-secret-change-in-production',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
 
-  // ── Churn delay (hours) ──
-  paymentFailedDelayHours: parseInt(process.env.PAYMENT_FAILED_DELAY_HOURS || '12'),
+  // ── Churn delay (hours) — NaN-safe fallback to 12 ──
+  paymentFailedDelayHours: parseInt(process.env.PAYMENT_FAILED_DELAY_HOURS || '12') || 12,
+
+  // ── Sentry ──
+  sentryDsn: process.env.SENTRY_DSN || '',
 };

@@ -1,6 +1,10 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { config } from './config/index.js';
+import { initSentry, setupSentryErrorHandler } from './config/sentry.js';
+import { pingDatabase, getPoolStats } from './db/pool.js';
+import { createLogger } from './middleware/logger.js';
 
 import apiRoutes from './routes/api.js';
 import playbookRoutes from './routes/playbooks.js';
@@ -18,7 +22,25 @@ import { calleWebhookSchema } from './validators/api.schema.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './config/swagger.js';
 
+const log = createLogger('server');
+
+// ── Initialize Sentry (#13) ──
+initSentry();
+
 export const app = express();
+
+// ── Security headers (#15) ──
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"], // Swagger UI needs these
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+    },
+  },
+  crossOriginEmbedderPolicy: false, // Swagger UI needs this
+}));
 
 // ── Global middleware ──
 app.use(cors({
@@ -59,30 +81,30 @@ app.use('/api/v1/playbooks', playbookRoutes);
 app.use('/api/v1/exports', exportRoutes);
 app.use('/api/v1', apiRoutes);
 
-// ── Backward-compatible aliases (no v1 prefix) ──
+// ── Backward-compatible aliases ──
 app.use('/api/playbooks', playbookRoutes);
 app.use('/api/exports', exportRoutes);
 app.use('/api', apiRoutes);
 
 // ── Health check with DB ping (#14) ──
 app.get('/health', async (req: Request, res: Response) => {
-  let dbStatus = 'ok';
-  try {
-    const { store } = await import('./services/recoveryStore.js');
-    await store.getMetrics();
-  } catch {
-    dbStatus = 'degraded';
-  }
+  const dbOk = await pingDatabase();
+  const poolStats = getPoolStats();
 
-  res.status(dbStatus === 'ok' ? 200 : 503).json({
-    success: dbStatus === 'ok',
-    message: dbStatus === 'ok' ? 'Service healthy' : 'Service degraded',
+  const status = dbOk ? 'ok' : 'degraded';
+  res.status(dbOk ? 200 : 503).json({
+    success: dbOk,
+    message: dbOk ? 'Service healthy' : 'Service degraded — database unreachable',
     data: {
-      status: dbStatus,
+      status,
       service: 'RevRescue Voice Concierge Engine',
       version: '1.0.0',
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
+      db: {
+        connected: dbOk,
+        ...poolStats,
+      },
     }
   });
 });
@@ -113,6 +135,9 @@ app.get('/api', (req: Request, res: Response) => {
 // ── 404 catch-all ──
 app.use(notFoundHandler);
 
+// ── Sentry error handler (before global handler) ──
+setupSentryErrorHandler(app);
+
 // ── Global error handler ──
 app.use(globalErrorHandler);
 
@@ -121,6 +146,7 @@ let server: ReturnType<typeof app.listen>;
 
 if (process.env.NODE_ENV !== 'test') {
   server = app.listen(Number(config.port), '0.0.0.0', () => {
+    log.info({ port: config.port }, 'RevRescue server started');
     console.log(`
 =====================================================
 🚨 RevRescue Programmatic Voice Churn Engine Running!
@@ -139,18 +165,27 @@ if (process.env.NODE_ENV !== 'test') {
 }
 
 // ── Graceful Shutdown (#8) ──
-function shutdown(signal: string) {
-  console.log(`\\n[Shutdown] Received ${signal}. Gracefully shutting down...`);
+async function shutdown(signal: string) {
+  log.info({ signal }, 'Gracefully shutting down...');
   
+  // Close database pool
+  try {
+    const { pool } = await import('./db/pool.js');
+    await pool.end();
+    log.info('Database pool closed');
+  } catch {
+    // Ignore
+  }
+
   if (server) {
     server.close(() => {
-      console.log('[Shutdown] HTTP server closed.');
+      log.info('HTTP server closed');
       process.exit(0);
     });
   }
 
   setTimeout(() => {
-    console.error('[Shutdown] Forced shutdown after timeout.');
+    log.error('Forced shutdown after timeout');
     process.exit(1);
   }, 10_000);
 }
