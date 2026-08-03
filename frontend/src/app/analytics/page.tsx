@@ -51,14 +51,14 @@ export default function AnalyticsPage() {
     load();
   }, []);
 
-  const scenarioData = analytics
+  const scenarioData = analytics?.byScenario
     ? Object.entries(analytics.byScenario).map(([name, value]) => ({
         name: name.replace("_", " "),
         value,
       }))
     : [];
 
-  const statusData = analytics
+  const statusData = analytics?.byStatus
     ? Object.entries(analytics.byStatus).map(([name, value]) => ({
         name: name.replace("_", " "),
         value,
