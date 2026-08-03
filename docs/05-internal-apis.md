@@ -1,145 +1,479 @@
 # RevRescue Internal API Documentation
 
-This document outlines the RESTful endpoints exposed by the RevRescue Backend (Node.js/Express) and consumed by the Next.js frontend. All routes are prefixed with `/api` and expect/return JSON payloads unless otherwise specified.
+## Executive Summary
+This document catalogs all REST endpoints exposed by the RevRescue Backend. All routes return a consistent `{ success, message, data }` response format and use Zod validation. Routes are versioned under `/api/v1/` with backward-compatible `/api/` aliases.
+
+> [!TIP]
+> Interactive API documentation is available at **`/api/docs`** (Swagger UI) and **`/api/docs.json`** (OpenAPI spec). Use these for testing and integration.
 
 ---
 
-## 1. Metrics & Dashboard Data
+## Global Conventions
 
-### `GET /api/metrics`
-Retrieves high-level KPIs and aggregated data for the dashboard.
-- **Response (200 OK):**
+### Response Format
+Every endpoint returns:
 ```json
 {
-  "totalCalls": 142,
-  "recoveredRevenue": 4500.0,
-  "successfulRecoveries": 85,
-  "failedRecoveries": 55,
-  "activeCalls": 2,
-  "conversionRate": 60
+  "success": true,
+  "message": "Human-readable message",
+  "data": { ... }
+}
+```
+Errors return:
+```json
+{
+  "success": false,
+  "message": "Error description",
+  "errors": { "field": ["Field-specific error"] }
+}
+```
+
+### Headers
+| Header | Direction | Purpose |
+|--------|-----------|---------|
+| `X-Request-Id` | Response | UUID for tracing |
+| `X-RateLimit-Limit` | Response | Max requests per window |
+| `X-RateLimit-Remaining` | Response | Requests remaining |
+| `X-RateLimit-Reset` | Response | Window reset timestamp |
+| `Sunset` | Response | v1 sunset date (2027-01-01) |
+| `Deprecation` | Response | Deprecation notice |
+| `Authorization` | Request | `Bearer <JWT_TOKEN>` |
+| `X-API-Key` | Request | API key for programmatic access |
+| `Idempotency-Key` | Request | Prevent duplicate POST operations |
+| `stripe-signature` | Request | Stripe webhook signature |
+
+### Rate Limiting
+- **200 requests per minute** per IP address
+- Sliding window algorithm
+- Returns `429 Too Many Requests` when exceeded
+
+### Pagination
+Supported on `GET /logs` and `GET /playbooks`:
+```
+GET /api/v1/logs?page=1&limit=20&sortBy=timestamp&order=desc
+```
+Response includes:
+```json
+{
+  "data": [...],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "total": 156,
+    "totalPages": 8,
+    "hasNext": true,
+    "hasPrevious": false
+  }
 }
 ```
 
 ---
 
-## 2. Recovery Logs
+## 1. Authentication
 
-### `GET /api/logs`
-Retrieves the list of all recovery attempts, pulling from the Neon database.
-- **Response (200 OK):**
+### `POST /auth/login`
+Login and receive a JWT token.
+
+**Request:**
 ```json
-[
-  {
-    "id": "uuid-1234",
-    "customerName": "Acme Corp",
-    "companyName": "Acme",
-    "phone": "+1234567890",
-    "scenario": "payment_failed",
-    "mrr": 500,
-    "status": "planned",
-    "outcome": "Call scheduled",
-    "timestamp": "2023-10-27T10:00:00Z"
+{
+  "email": "user@example.com",
+  "password": "password123"
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Login successful",
+  "data": {
+    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+    "tokenType": "Bearer",
+    "expiresIn": "24h",
+    "user": {
+      "email": "user@example.com",
+      "role": "admin"
+    }
   }
-]
+}
+```
+
+### `POST /auth/refresh`
+Refresh an expired JWT token.
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Token refreshed",
+  "data": {
+    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+    "tokenType": "Bearer",
+    "expiresIn": "24h"
+  }
+}
 ```
 
 ---
 
-## 3. Playbooks Management
+## 2. API Key Management
 
-Playbooks define the AI voice agent prompt templates and scenarios used when calling customers.
+### `POST /api/v1/api-keys`
+Generate a new API key. **Save the key immediately — it won't be shown again.**
 
-### `GET /api/playbooks`
-Retrieves all playbooks.
-- **Response (200 OK):**
-```json
-[
-  {
-    "id": "abc-123",
-    "name": "Enterprise Payment Failure",
-    "scenario": "payment_failed",
-    "prompt_template": "Hello {customerName}...",
-    "weight": 80,
-    "active": true,
-    "created_at": "2023-10-27T10:00:00Z"
-  }
-]
-```
+**Headers:** `Authorization: Bearer <JWT>`
 
-### `GET /api/playbooks/:id`
-Retrieves a specific playbook by its UUID.
-- **Response (200 OK):**
+**Request:**
 ```json
 {
-  "id": "abc-123",
-  "name": "Enterprise Payment Failure",
-  "scenario": "payment_failed",
-  "prompt_template": "Hello {customerName}...",
-  "weight": 80,
-  "active": true,
-  "created_at": "2023-10-27T10:00:00Z"
+  "name": "Flutter App Key",
+  "scopes": ["read", "write"],
+  "expiresAt": "2027-01-01T00:00:00Z"
 }
 ```
 
-### `POST /api/playbooks`
-Creates a new playbook.
-- **Request Body:**
+**Response (201 Created):**
+```json
+{
+  "success": true,
+  "message": "API key generated. Save the key — it won't be shown again.",
+  "data": {
+    "id": "key_abc123",
+    "name": "Flutter App Key",
+    "prefix": "rvs_",
+    "scopes": ["read", "write"],
+    "expiresAt": "2027-01-01T00:00:00Z",
+    "createdAt": "2026-08-03T10:00:00Z",
+    "key": "rvs_a1b2c3d4e5f6g7h8..."
+  }
+}
+```
+
+### `GET /api/v1/api-keys`
+List all API keys (keys are hashed, only prefixes shown).
+
+**Headers:** `Authorization: Bearer <JWT>`
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "API keys",
+  "data": [
+    {
+      "id": "key_abc123",
+      "name": "Flutter App Key",
+      "prefix": "rvs_",
+      "scopes": ["read", "write"],
+      "expiresAt": "2027-01-01T00:00:00Z",
+      "createdAt": "2026-08-03T10:00:00Z",
+      "revokedAt": null
+    }
+  ]
+}
+```
+
+### `DELETE /api/v1/api-keys/:id`
+Revoke an API key.
+
+**Headers:** `Authorization: Bearer <JWT>`
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "API key revoked"
+}
+```
+
+### `POST /api/v1/api-keys/validate`
+Validate an API key.
+
+**Request:**
+```json
+{
+  "key": "rvs_a1b2c3d4e5f6g7h8..."
+}
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Key is valid",
+  "data": { "valid": true, "scopes": ["read", "write"] }
+}
+```
+
+---
+
+## 3. System Health
+
+### `GET /health`
+Health check with database ping. Returns 503 if DB is unreachable.
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Service healthy",
+  "data": {
+    "status": "ok",
+    "service": "RevRescue Voice Concierge Engine",
+    "version": "1.0.0",
+    "timestamp": "2026-08-03T10:00:00Z",
+    "uptime": 3600.5,
+    "db": {
+      "connected": true,
+      "totalCount": 5,
+      "idleCount": 3,
+      "waitingCount": 0
+    }
+  }
+}
+```
+
+### `GET /api`
+API information and endpoint listing.
+
+### `GET /api/docs`
+Swagger UI interactive documentation.
+
+### `GET /api/docs.json`
+OpenAPI JSON specification.
+
+---
+
+## 4. Metrics & Dashboard
+
+### `GET /api/v1/metrics`
+High-level KPIs for the dashboard.
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Metrics retrieved",
+  "data": {
+    "totalCalls": 142,
+    "recoveredRevenue": 4500.0,
+    "successfulRecoveries": 85,
+    "failedRecoveries": 55,
+    "activeCalls": 2,
+    "conversionRate": 60
+  }
+}
+```
+
+---
+
+## 5. Recovery Logs
+
+### `GET /api/v1/logs`
+Paginated, filterable, searchable recovery logs.
+
+**Query Parameters:**
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `page` | number | 1 | Page number |
+| `limit` | number | 20 | Items per page (max 100) |
+| `sortBy` | string | `timestamp` | Sort field (whitelisted) |
+| `order` | string | `desc` | `asc` or `desc` |
+| `status` | string | — | Filter by status |
+| `scenario` | string | — | Filter by scenario |
+| `search` | string | — | Search across name, company, phone |
+| `dateFrom` | string | — | ISO date filter start |
+| `dateTo` | string | — | ISO date filter end |
+
+**Example:**
+```
+GET /api/v1/logs?page=1&limit=10&status=recovered&search=john&sortBy=mrr&order=desc
+```
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Logs retrieved",
+  "data": [
+    {
+      "id": "uuid-1234",
+      "customerName": "John Doe",
+      "companyName": "Acme Corp",
+      "phone": "+1234567890",
+      "scenario": "payment_failed",
+      "mrr": 500,
+      "status": "completed",
+      "outcome": "recovered",
+      "variantId": "variant_a",
+      "timestamp": "2026-08-03T10:00:00Z"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 10,
+    "total": 42,
+    "totalPages": 5,
+    "hasNext": true,
+    "hasPrevious": false
+  }
+}
+```
+
+---
+
+## 6. Playbooks Management
+
+### `GET /api/v1/playbooks`
+List all playbooks (supports pagination).
+
+**Query Parameters:** `page`, `limit` (same as logs)
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Playbooks retrieved",
+  "data": [
+    {
+      "id": "abc-123",
+      "name": "Enterprise Payment Failure",
+      "scenario": "payment_failed",
+      "promptTemplate": "Hello {customerName}...",
+      "weight": 80,
+      "active": true,
+      "createdAt": "2026-08-01T10:00:00Z",
+      "updatedAt": "2026-08-03T09:00:00Z"
+    }
+  ],
+  "pagination": { ... }
+}
+```
+
+### `GET /api/v1/playbooks/:id`
+Get a single playbook by UUID.
+
+### `POST /api/v1/playbooks`
+Create a new playbook.
+
+**Request:**
 ```json
 {
   "name": "Enterprise Payment Failure",
   "scenario": "payment_failed",
-  "prompt_template": "Hello {customerName}, we noticed your payment failed...",
+  "promptTemplate": "Hello {customerName}, we noticed your payment failed...",
   "weight": 80,
   "active": true
 }
 ```
-- **Response (201 Created):**
+
+**Response (201 Created):**
 ```json
 {
-  "id": "new-uuid-456",
-  "name": "Enterprise Payment Failure",
-  "scenario": "payment_failed",
-  "prompt_template": "Hello {customerName}, we noticed your payment failed...",
-  "weight": 80,
-  "active": true,
-  "created_at": "2023-10-28T11:00:00Z"
+  "success": true,
+  "message": "Playbook created",
+  "data": {
+    "id": "new-uuid-456",
+    "name": "Enterprise Payment Failure",
+    "scenario": "payment_failed",
+    "promptTemplate": "Hello {customerName}...",
+    "weight": 80,
+    "active": true,
+    "createdAt": "2026-08-03T10:00:00Z",
+    "updatedAt": "2026-08-03T10:00:00Z"
+  }
 }
 ```
 
-### `PUT /api/playbooks/:id`
-Updates an existing playbook. All fields in the body are optional.
-- **Request Body:**
-```json
-{
-  "active": false,
-  "weight": 90
-}
-```
-- **Response (200 OK):**
-```json
-{
-  "id": "abc-123",
-  "name": "Enterprise Payment Failure",
-  "scenario": "payment_failed",
-  "prompt_template": "Hello {customerName}...",
-  "weight": 90,
-  "active": false,
-  "created_at": "2023-10-27T10:00:00Z"
-}
-```
+### `PUT /api/v1/playbooks/:id`
+Update a playbook (partial update). All body fields optional.
 
-### `DELETE /api/playbooks/:id`
-Deletes a playbook by its UUID.
-- **Response (204 No Content):**
-*(No body returned)*
+### `DELETE /api/v1/playbooks/:id`
+Soft delete a playbook (sets `deletedAt` timestamp, doesn't remove).
 
 ---
 
-## 4. Testing & Simulations
+## 7. Analytics
 
-### `POST /api/preview-prompt`
-Generates a compiled prompt for a specific playbook scenario without initiating a call.
-- **Request Body:**
+### `GET /api/v1/analytics`
+Overall analytics summary.
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Analytics summary",
+  "data": {
+    "totalCalls": 142,
+    "recoveredRevenue": 4500.0,
+    "conversionRate": 60,
+    "avgCallDuration": 95,
+    "byScenario": { "payment_failed": 100, "subscription_deleted": 42 },
+    "byStatus": { "recovered": 85, "failed": 55, "in_progress": 2 }
+  }
+}
+```
+
+### `GET /api/v1/analytics/variants`
+Variant performance stats. Optional `?scenario=payment_failed`.
+
+**Response (200 OK):**
+```json
+{
+  "success": true,
+  "message": "Variant stats",
+  "data": [
+    {
+      "variantId": "variant_a",
+      "variantName": "Empathetic",
+      "scenario": "payment_failed",
+      "totalCalls": 50,
+      "recovered": 35,
+      "failed": 15,
+      "conversionRate": 70
+    },
+    {
+      "variantId": "variant_b",
+      "variantName": "Direct",
+      "scenario": "payment_failed",
+      "totalCalls": 50,
+      "recovered": 30,
+      "failed": 20,
+      "conversionRate": 60
+    }
+  ]
+}
+```
+
+### `GET /api/v1/analytics/winner/:scenario`
+Get the statistically winning variant for a scenario (requires ≥5 calls per variant).
+
+---
+
+## 8. Exports
+
+### `GET /api/v1/exports/csv`
+Export logs as CSV. Supports filtering.
+
+**Query Parameters:** `status`, `scenario`, `dateFrom`, `dateTo`
+
+**Response:** CSV file with `Content-Disposition: attachment`
+
+### `GET /api/v1/exports/json`
+Export logs as JSON with filtering.
+
+### `GET /api/v1/exports/summary`
+Export summary statistics (total calls, recovery rate, revenue, etc.).
+
+---
+
+## 9. Testing & Simulation
+
+### `POST /api/v1/preview-prompt`
+Generate a compiled prompt without initiating a call.
+
+**Request:**
 ```json
 {
   "scenario": "payment_failed",
@@ -149,16 +483,22 @@ Generates a compiled prompt for a specific playbook scenario without initiating 
   "planName": "Pro Tier"
 }
 ```
-- **Response (200 OK):**
+
+**Response (200 OK):**
 ```json
 {
-  "prompt": "Hello John Doe, we noticed your payment for the Pro Tier plan failed..."
+  "success": true,
+  "message": "Prompt preview generated",
+  "data": {
+    "prompt": "Hello John Doe, we noticed your payment for the Pro Tier plan failed..."
+  }
 }
 ```
 
-### `POST /api/mock/trigger-call`
-Manually initiates a CALL-E agent workflow for testing from the `/simulator` page, bypassing the Stripe webhook dependency.
-- **Request Body:**
+### `POST /api/v1/mock/trigger-call`
+Manually trigger a CALL-E call for testing (bypasses Stripe webhook).
+
+**Request:**
 ```json
 {
   "customerName": "John Doe",
@@ -168,54 +508,108 @@ Manually initiates a CALL-E agent workflow for testing from the `/simulator` pag
   "companyName": "RevRescue Client"
 }
 ```
-- **Response (200 OK):**
+
+**Response (200 OK):**
 ```json
 {
-  "message": "Mock call triggered successfully"
+  "success": true,
+  "message": "Call triggered",
+  "data": {
+    "runId": "run_test_123",
+    "status": "PREPARING",
+    "message": "Call initiated"
+  }
 }
 ```
 
 ---
 
-## 5. Stripe Webhook Receiver
+## 10. Webhooks
 
 ### `POST /api/webhooks/stripe`
-The public endpoint provided to Stripe to receive asynchronous billing events (e.g., `invoice.payment_failed` or `customer.subscription.deleted`).
+Stripe webhook receiver. Requires `stripe-signature` header.
 
 > [!CAUTION]
-> This endpoint requires the `stripe-signature` header for cryptographic validation. The backend uses `express.raw` for this specific route to ensure the signature check doesn't fail due to JSON parsing manipulation.
+> This endpoint uses `express.raw()` body parsing for signature verification. Do not modify the request body before verification.
 
-- **Headers:** `stripe-signature: <signature>`
-- **Response (200 OK):**
+**Headers:** `stripe-signature: t=...,v1=...`
+
+**Response (200 OK):**
 ```json
 {
-  "received": true,
-  "processed": true
+  "success": true,
+  "message": "Invoice payment failure processed for Test Customer",
+  "data": { "received": true, "processed": true }
 }
 ```
-*(Always returns 200 immediately to prevent Stripe retries, processing the voice call generation asynchronously in the background).*
+
+**Behavior:**
+- `invoice.payment_failed` → Delayed execution (12-24h, configurable via `PAYMENT_FAILED_DELAY_HOURS`)
+- `customer.subscription.deleted` → Immediate execution
+- Duplicate `event.id` → Returns 200, skips processing (idempotency)
+- Phone number fetched from Stripe API if missing from invoice
+- Failed calls are queued for retry (3 attempts: 30s, 2min, 5min)
+
+### `POST /api/webhooks/calle`
+CALL-E webhook callback for real-time call status updates.
+
+**Request:**
+```json
+{
+  "call_id": "run_test_123",
+  "status": "COMPLETED",
+  "message": "Call completed",
+  "summary": "Customer agreed to update payment method",
+  "transcript": "Agent: Hello... Customer: Yes, please send the link...",
+  "outcome": null,
+  "activity": []
+}
+```
 
 ---
 
-## 6. Utilities
+## 11. WebSocket
 
-### `GET /api/calle-status`
-Checks the integration status and CLI path of the Call-E service.
-- **Response (200 OK):**
-```json
-{
-  "status": "online",
-  "cliPath": "calle"
-}
-```
+### `ws://localhost:PORT/ws/dashboard`
+Real-time dashboard updates via Socket.IO.
 
-### `GET /health`
-A simple root-level endpoint to check if the backend service is up and running.
-- **Response (200 OK):**
-```json
-{
-  "status": "ok",
-  "service": "RevRescue Voice Concierge Engine",
-  "version": "1.0.0"
-}
-```
+**Events emitted:**
+| Event | Payload |
+|-------|---------|
+| `call:started` | `{ runId, customerName, scenario }` |
+| `call:status` | `{ runId, status, message }` |
+| `call:completed` | `{ runId, status, outcome, duration }` |
+| `metrics:updated` | `{ totalCalls, recoveredRevenue, ... }` |
+| `variant:result` | `{ variantId, scenario, outcome }` |
+
+---
+
+## 12. Environment Variables
+
+| Variable | Default | Required | Purpose |
+|----------|---------|----------|---------|
+| `PORT` | 3001 | No | Server port |
+| `DATABASE_URL` | — | **Yes** | Neon PostgreSQL connection string |
+| `STRIPE_SECRET_KEY` | — | **Yes (prod)** | Stripe API key |
+| `STRIPE_WEBHOOK_SECRET` | — | **Yes (prod)** | Stripe webhook signature secret |
+| `CORS_ORIGINS` | `http://localhost:3000` | No | Comma-separated allowed origins |
+| `JWT_SECRET` | `dev-secret...` | No | JWT signing secret |
+| `JWT_EXPIRES_IN` | `24h` | No | Token expiry duration |
+| `PAYMENT_FAILED_DELAY_HOURS` | `12` | No | Delay before calling on payment failure |
+| `SENTRY_DSN` | (empty) | No | Sentry error tracking DSN |
+| `CALLE_CLI_PATH` | `calle` | No | Path to CALL-E CLI |
+
+---
+
+## 13. Backward Compatibility
+
+All `/api/v1/` routes are mirrored at `/api/` for backward compatibility:
+- `/api/metrics` → same as `/api/v1/metrics`
+- `/api/logs` → same as `/api/v1/logs`
+- `/api/playbooks` → same as `/api/v1/playbooks`
+- `/api/exports` → same as `/api/v1/exports`
+- `/api/analytics` → same as `/api/v1/analytics`
+- `/api/api-keys` → same as `/api/v1/api-keys`
+
+> [!WARNING]
+> The `/api/` aliases are deprecated. Migrate to `/api/v1/` before v2 release (2027-01-01).

@@ -1,22 +1,25 @@
 # Frontend Architecture
 
 ## Executive Summary
-The frontend of RevRescue is a modern, modular web application built with **Next.js (App Router)**. It provides a premium, industrial-grade UI/UX utilizing Tailwind CSS and Shadcn UI. The architecture enforces strict separation of concerns between data fetching (Server Components) and interactivity (Client Components) to maximize SEO and minimize client bundle sizes.
+The frontend of RevRescue is a modern, modular web application built with **Next.js (App Router)**. It provides a premium, industrial-grade UI/UX utilizing Tailwind CSS and Shadcn UI. The architecture enforces strict separation of concerns between data fetching (Server Components) and interactivity (Client Components).
 
 > [!TIP]
-> Always prefer React Server Components (RSC) for data fetching. Only use `"use client"` directives at the lowest possible leaf node when React hooks (`useState`, `useEffect`) or native browser APIs are absolutely required.
+> Always prefer React Server Components (RSC) for data fetching. Only use `"use client"` directives at the lowest possible leaf node when React hooks or native browser APIs are absolutely required.
 
 ---
 
 ## 1. Tech Stack
-- **Framework:** Next.js (App Router, React 18+)
-- **Language:** TypeScript (Strict Mode)
-- **Styling:** Tailwind CSS (Utility-first CSS)
-- **Component Library:** Shadcn UI (Accessible Radix UI primitives)
-- **Icons:** `lucide-react`
-- **Data Fetching:** Native `fetch` with Next.js caching algorithms
+| Category | Technology |
+|----------|-----------|
+| Framework | Next.js (App Router, React 18+) |
+| Language | TypeScript (Strict Mode) |
+| Styling | Tailwind CSS (Utility-first) |
+| Component Library | Shadcn UI (Radix UI primitives) |
+| Icons | `lucide-react` |
+| Charts | `recharts` |
+| Data Fetching | Native `fetch` with Next.js caching |
 
-## 2. Component Architecture & Data Flow
+## 2. Component Architecture
 
 ```mermaid
 graph TD
@@ -26,33 +29,41 @@ graph TD
     
     D --> E[app/page.tsx - Dashboard (Server)]
     D --> F[app/logs/page.tsx - Live Feed (Server)]
-    D --> G[app/settings/page.tsx - Configs (Client)]
-    D --> H[app/simulator/page.tsx - Simulator (Client)]
+    D --> G[app/playbooks/page.tsx - Playbooks (Client)]
+    D --> H[app/analytics/page.tsx - A/B Analytics (Server)]
+    D --> I[app/settings/page.tsx - Configs (Client)]
 
-    E --> I[Server Component: Fetch Metrics API]
-    I --> J[Client Component: Recharts Graph]
+    E --> J[Server Component: Fetch Metrics API]
+    J --> K[Client Component: Recharts Graph]
+    
+    F --> L[Server Component: Fetch Logs API]
+    L --> M[Client Component: Filterable Table]
 ```
 
 ## 3. Core Architectural Principles
 
-### 3.1. Route Segregation
-We have dismantled the monolithic MVP dashboard into distinct, purpose-driven routes:
-- `/` **(Dashboard):** High-level metrics, health, and ROI overview.
-- `/logs` **(Live Feed):** Detailed, filterable auditing data tables.
-- `/settings` **(Configuration):** API keys, webhook URLs, and agent persona selection.
+### 3.1. Route Segmentation
+| Route | Purpose | Target Audience |
+|-------|---------|-----------------|
+| `/` | Dashboard — KPIs, MRR, ROI overview | Founders, VP CS |
+| `/logs` | Live Feed — Filterable audit data | CS Managers, RevOps |
+| `/playbooks` | Prompt engineering & A/B config | CS Operations |
+| `/analytics` | A/B test performance | Data team |
+| `/settings` | API keys, webhooks, integrations | Admins |
 
 ### 3.2. Server vs. Client Components (RSC)
-- **Server Components:** Used in `page.tsx` and layout files to securely fetch data from the RevRescue Express backend. This prevents exposing API endpoints or logic to the client browser.
-- **Client Components:** Used strictly for interactive elements (e.g., date pickers, manual trigger buttons, chart tooltips).
+- **Server Components:** `page.tsx` and layout files — securely fetch data from Express backend
+- **Client Components:** Interactive elements (date pickers, trigger buttons, charts, filter controls)
 
 ### 3.3. Design System (Shadcn UI & Tailwind)
-- RevRescue relies on **Shadcn UI** to provide highly accessible, unstyled primitives (Radix) that are styled uniformly using Tailwind utility classes.
-- All colors are mapped to CSS variables defined in `globals.css` (e.g., `bg-background`, `text-primary`), enabling flawless Dark/Light mode toggling without codebase bloat.
+- **Shadcn UI** provides accessible Radix primitives styled with Tailwind
+- Colors mapped to CSS variables in `globals.css` (e.g., `bg-background`, `text-primary`)
+- Dark/Light mode toggling via CSS variable swap
 
-## 4. API Proxying & CORS Resolution
-To avoid Cross-Origin Resource Sharing (CORS) errors between the Next.js frontend (port 3000) and the Express backend (port 3001), the frontend utilizes rewrites in `next.config.ts`:
+## 4. API Proxying & CORS
 
 ```typescript
+// next.config.ts
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
@@ -64,4 +75,50 @@ const nextConfig: NextConfig = {
   },
 };
 ```
-This elegant architecture allows Server Components to safely call `/api/metrics` natively, while Next.js securely proxies the request to the backend.
+
+**Backend CORS Configuration:**
+```env
+CORS_ORIGINS=http://localhost:3000,http://localhost:3001,https://revrescue.vercel.app
+```
+
+## 5. API Integration
+
+### Authentication Flow
+```
+1. User visits /settings → enters credentials
+2. POST /auth/login → receives JWT token
+3. Token stored in localStorage/cookie
+4. All API requests include Authorization: Bearer <token>
+```
+
+### API Key Flow (Programmatic Access)
+```
+1. POST /api/v1/api-keys → generate key (shown once)
+2. Key stored securely in app
+3. All requests include X-API-Key header
+```
+
+### Real-time Updates (WebSocket)
+```typescript
+import { io } from 'socket.io-client';
+
+const socket = io(process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3001');
+
+socket.on('call:started', (data) => { /* Update dashboard */ });
+socket.on('call:completed', (data) => { /* Refresh metrics */ });
+socket.on('metrics:updated', (data) => { /* Update KPIs */ });
+```
+
+## 6. Backend Endpoints Used by Frontend
+
+| Endpoint | Used By |
+|----------|---------|
+| `GET /api/v1/metrics` | Dashboard KPIs |
+| `GET /api/v1/logs` | Logs table |
+| `GET /api/v1/playbooks` | Playbooks page |
+| `POST /api/v1/playbooks` | Create playbook |
+| `GET /api/v1/analytics` | Analytics page |
+| `GET /api/v1/exports/csv` | Export button |
+| `POST /auth/login` | Settings auth |
+| `GET /health` | System status |
+| `ws://.../ws/dashboard` | Real-time updates |
