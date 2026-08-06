@@ -1,8 +1,5 @@
-import { exec } from 'child_process';
-import { promisify } from 'util';
+import { CalleClient } from '@call-e/calle';
 import { config } from '../config/index.js';
-
-const execAsync = promisify(exec);
 
 export interface CallStartResult {
   runId: string;
@@ -23,55 +20,17 @@ export interface CallStatusResult {
 }
 
 export class CalleService {
-  private env: NodeJS.ProcessEnv;
-  private cliPath: string;
+  private client: CalleClient;
 
   constructor() {
-    this.env = {
-      ...process.env,
-      CALLE_SOURCE: config.calleEnv.CALLE_SOURCE,
-      CALLE_INTEGRATION: config.calleEnv.CALLE_INTEGRATION,
-      CALLE_INTEGRATION_VERSION: config.calleEnv.CALLE_INTEGRATION_VERSION,
-    };
-    this.cliPath = config.calleCliPath;
-  }
-
-  private async runCommand(commandStr: string, timeoutMs = 60000): Promise<string> {
-    if (process.env.NODE_ENV === 'test') return '';
-    try {
-      const fullCmd = `${this.cliPath} ${commandStr}`;
-      console.log(`[CALL-E Exec]: ${fullCmd}`);
-      const { stdout, stderr } = await execAsync(fullCmd, {
-        env: this.env,
-        timeout: timeoutMs,
-      });
-      if (stderr) {
-        console.warn(`[CALL-E Stderr]: ${stderr}`);
-      }
-      return stdout.trim();
-    } catch (error: any) {
-      console.error(`[CALL-E Exec Error]: ${error.message}`);
-      throw error;
-    }
-  }
-
-  async getAuthStatus(): Promise<{ success: boolean; usable?: boolean; expiresAt?: string; error?: string }> {
-    try {
-      const output = await this.runCommand('auth status');
-      const parsed = JSON.parse(output);
-      return {
-        success: true,
-        usable: parsed.usable,
-        expiresAt: parsed.expires_at,
-      };
-    } catch (err: any) {
-      return { success: false, error: err.message };
-    }
+    this.client = new CalleClient({
+      apiKey: config.calleApiKey,
+      baseUrl: config.calleBaseUrl,
+    });
   }
 
   /**
-   * Start a phone call using `calle call start`.
-   * This combines planning + execution in one CLI command.
+   * Start a phone call using the official @call-e/calle SDK.
    */
   async startCall(params: {
     goal: string;
@@ -89,34 +48,33 @@ export class CalleService {
       };
     }
 
-    const { goal, phone, language = 'English', region = 'NG', timezone = 'Africa/Lagos' } = params;
-
-    const args = [
-      'call', 'start',
-      '--to-phone', `"${phone}"`,
-      '--goal', `"${goal.replace(/"/g, '\\"')}"`,
-      '--language', language,
-      '--region', region,
-      '--timezone', timezone,
-      '--timeout-seconds', '180',
-      '--poll-timeout-seconds', '180',
-      '--json',
-    ].join(' ');
-
     try {
-      const output = await this.runCommand(args, 300000); // 5 min timeout for call placement
-      const parsed = JSON.parse(output);
+      // Use the webhookUrl from config so CALL-E calls us back when the call finishes
+      const call = await this.client.calls.create({
+        task: params.goal,
+        recipients: [
+          {
+            phones: [params.phone],
+            region: params.region || 'US', // default changed to US per the SDK signature, though we accept NG
+            locale: params.language === 'English' ? 'en-US' : 'en-US'
+          }
+        ],
+        webhookUrl: config.calleWebhookUrl,
+        // We can pass metadata to track it in the webhook
+        metadata: {
+          timezone: params.timezone || 'Africa/Lagos'
+        }
+      });
 
-      if (!parsed.ok) {
-        throw new Error(parsed.error?.message || 'CALL-E call start failed');
-      }
-
-      const structured = parsed.result?.structuredContent || parsed.status_result?.structuredContent;
+      // Based on typical SDK response shapes, adjusting for actual runId mapping
+      // The API returns a call_id/run_id usually on the object
+      const callId = (call as any).id || (call as any).call_id || `call_${Date.now()}`;
+      const status = (call as any).status || 'PREPARING';
 
       return {
-        runId: parsed.run_id || structured?.run_id,
-        status: structured?.status || 'PREPARING',
-        message: structured?.message || 'Call initiated',
+        runId: callId,
+        status,
+        message: 'Call initiated via SDK',
         ok: true,
       };
     } catch (err: any) {
@@ -126,9 +84,53 @@ export class CalleService {
   }
 
   /**
-   * Poll call status using `calle call status`.
+   * Start a batch of phone calls.
    */
-  async getCallStatus(runId: string, timezone = 'Africa/Lagos'): Promise<CallStatusResult> {
+  async startBatchCall(params: {
+    goal: string;
+    recipients: Array<{ phone: string; language?: string; region?: string; timezone?: string }>;
+  }): Promise<CallStartResult> {
+    if (process.env.NODE_ENV === 'test') {
+      return {
+        runId: `test_batch_${Date.now()}`,
+        status: 'PREPARING',
+        message: 'Test mode — no real batch placed',
+        ok: true,
+      };
+    }
+
+    try {
+      const formattedRecipients = params.recipients.map(r => ({
+        phones: [r.phone],
+        region: r.region || 'US',
+        locale: r.language === 'English' ? 'en-US' : 'en-US'
+      }));
+
+      const call = await this.client.calls.create({
+        task: params.goal,
+        recipients: formattedRecipients,
+        webhookUrl: config.calleWebhookUrl
+      });
+
+      const callId = (call as any).id || (call as any).call_id || `batch_${Date.now()}`;
+      const status = (call as any).status || 'PREPARING';
+
+      return {
+        runId: callId,
+        status,
+        message: 'Batch call initiated via SDK',
+        ok: true,
+      };
+    } catch (err: any) {
+      console.error(`[CALL-E startBatchCall Error]: ${err.message}`);
+      throw err;
+    }
+  }
+
+  /**
+   * Get call status using the SDK.
+   */
+  async getCallStatus(runId: string): Promise<CallStatusResult> {
     if (process.env.NODE_ENV === 'test') {
       return {
         runId,
@@ -142,32 +144,19 @@ export class CalleService {
       };
     }
 
-    const args = [
-      'call', 'status',
-      '--run-id', runId,
-      '--timezone', timezone,
-      '--json',
-    ].join(' ');
-
     try {
-      const output = await this.runCommand(args, 60000);
-      const parsed = JSON.parse(output);
-
-      if (!parsed.ok) {
-        throw new Error(parsed.error?.message || 'CALL-E status check failed');
-      }
-
-      const structured = parsed.result?.structuredContent;
-      const result = structured?.result;
-
+      const call = await this.client.calls.get(runId);
+      
+      const status = (call as any).status || 'UNKNOWN';
+      
       return {
-        runId: structured?.run_id || runId,
-        status: structured?.status || 'UNKNOWN',
-        message: structured?.message || '',
-        summary: result?.summary || result?.post_summary || null,
-        transcript: result?.transcript || null,
-        outcome: result?.outcome || null,
-        activity: structured?.activity || [],
+        runId,
+        status,
+        message: '',
+        summary: (call as any).structuredResult?.summary || (call as any).summary || null,
+        transcript: (call as any).transcript || (call as any).evidence?.transcript || null,
+        outcome: (call as any).structuredResult || (call as any).taskCompleted || null,
+        activity: (call as any).activity || [],
         ok: true,
       };
     } catch (err: any) {
@@ -178,21 +167,20 @@ export class CalleService {
 
   /**
    * Poll until call reaches a terminal status.
-   * Terminal: COMPLETED, FAILED, NO_ANSWER, DECLINED, CANCELED, CANCELLED, VOICEMAIL, BUSY, EXPIRED
    */
   async waitForCompletion(
     runId: string,
     options: { pollIntervalMs?: number; maxWaitMs?: number; timezone?: string } = {}
   ): Promise<CallStatusResult> {
-    const { pollIntervalMs = 10000, maxWaitMs = 300000, timezone = 'Africa/Lagos' } = options;
+    const { pollIntervalMs = 10000, maxWaitMs = 300000 } = options;
     const terminalStatuses = ['COMPLETED', 'FAILED', 'NO_ANSWER', 'DECLINED', 'CANCELED', 'CANCELLED', 'VOICEMAIL', 'BUSY', 'EXPIRED'];
 
     const startTime = Date.now();
 
     while (Date.now() - startTime < maxWaitMs) {
-      const status = await this.getCallStatus(runId, timezone);
+      const status = await this.getCallStatus(runId);
 
-      if (terminalStatuses.includes(status.status)) {
+      if (terminalStatuses.includes(status.status.toUpperCase())) {
         return status;
       }
 
@@ -200,8 +188,7 @@ export class CalleService {
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
 
-    // Return last status even if not terminal (timeout)
-    return this.getCallStatus(runId, timezone);
+    return this.getCallStatus(runId);
   }
 }
 

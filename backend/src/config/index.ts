@@ -48,12 +48,11 @@ export const config = {
     .map(s => s.trim()),
 
   // ── CALL-E ──
-  calleCliPath: process.env.CALLE_CLI_PATH || 'calle',
-  calleEnv: {
-    CALLE_SOURCE: process.env.CALLE_SOURCE || 'skills_sh',
-    CALLE_INTEGRATION: process.env.CALLE_INTEGRATION || 'skills_sh_skill',
-    CALLE_INTEGRATION_VERSION: process.env.CALLE_INTEGRATION_VERSION || '0.1.0'
-  },
+  calleApiKey: process.env.CALLE_API_KEY || '',
+  calleBaseUrl: process.env.CALLE_BASE_URL || 'https://api.heycall-e.com',
+  calleWebhookUrl: process.env.CALLE_WEBHOOK_URL || (process.env.NODE_ENV === 'production' 
+    ? 'https://api.revrescue.com/api/webhooks/calle' 
+    : 'https://your-ngrok-url.ngrok.io/api/webhooks/calle'),
 
   // ── Stripe ──
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',

@@ -9,6 +9,7 @@ import { config } from '../config/index.js';
 import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
 import { CalleWebhookInput } from '../validators/api.schema.js';
 import { retryQueue } from '../services/retryQueue.js';
+import { emitCallStarted, emitCallCompleted, emitCallStatusUpdate, emitMetricsUpdate } from '../services/websocketService.js';
 
 // Lazy-init Stripe client — overridable for tests via _overrideStripeClient
 let stripeClient: Stripe | null = null;
@@ -43,35 +44,25 @@ async function executeRecoveryPipeline(logRecord: any, customerName: string, com
       outcome: `Call initiated — run_id: ${startResult.runId}`,
     });
 
-    console.log(`[RevRescue Pipeline] Call started: ${startResult.runId}. Polling for completion...`);
-
-    const finalStatus = await calleService.waitForCompletion(startResult.runId, {
-      pollIntervalMs: 10000,
-      maxWaitMs: 300000,
-      timezone: 'Africa/Lagos',
-    });
-
-    const isSuccess = finalStatus.status === 'COMPLETED';
-    const outcomeText = finalStatus.summary || finalStatus.message || finalStatus.status;
-
-    await store.updateLog(logRecord.id!, {
-      status: isSuccess ? 'recovered' : 'failed',
-      outcome: outcomeText,
-      ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
-    });
-
-    await slackService.sendCallNotification({
+    emitCallStarted({
+      callId: startResult.runId,
       customerName,
-      companyName,
       phone,
       scenario,
       mrr,
-      outcome: isSuccess ? 'recovered' : 'failed',
-      transcript: finalStatus.transcript || undefined,
-      callId: finalStatus.runId,
+      status: 'in_progress',
+      timestamp: new Date().toISOString()
     });
 
-    console.log(`[RevRescue Pipeline] Call ${finalStatus.status}: ${outcomeText}`);
+    const metrics = await store.getMetrics();
+    emitMetricsUpdate({
+      totalCalls: metrics.totalCalls,
+      recovered: metrics.successfulRecoveries,
+      failed: metrics.failedRecoveries,
+      recoveredMRR: metrics.recoveredRevenue,
+    });
+
+    console.log(`[RevRescue Pipeline] Call started: ${startResult.runId}. Webhook will handle completion.`);
   } catch (err: any) {
     console.error(`[RevRescue Pipeline Error]: ${err.message}`);
     await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
@@ -256,7 +247,38 @@ export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Re
     });
 
     console.log(`[CALL-E Webhook] Call ${payload.status}: ${outcomeText}`);
+    
+    emitCallCompleted({
+      callId: payload.call_id,
+      customerName: logRecord.customerName,
+      phone: logRecord.phone,
+      scenario: logRecord.scenario,
+      mrr: logRecord.mrr,
+      status: outcome,
+      outcome: outcomeText,
+      transcript: payload.transcript || undefined,
+      timestamp: new Date().toISOString()
+    });
+  } else {
+    emitCallStatusUpdate({
+      callId: payload.call_id,
+      customerName: logRecord.customerName,
+      phone: logRecord.phone,
+      scenario: logRecord.scenario,
+      mrr: logRecord.mrr,
+      status: 'in_progress',
+      outcome: outcomeText,
+      timestamp: new Date().toISOString()
+    });
   }
+
+  const metrics = await store.getMetrics();
+  emitMetricsUpdate({
+    totalCalls: metrics.totalCalls,
+    recovered: metrics.successfulRecoveries,
+    failed: metrics.failedRecoveries,
+    recoveredMRR: metrics.recoveredRevenue,
+  });
 
   res.status(200).json({
     success: true,

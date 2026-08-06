@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useCachedApi } from "@/lib/useCachedApi";
+import { onMetricsUpdated, onSocketConnect } from "@/lib/socket";
 import {
   fetchAnalytics,
   fetchVariantStats,
@@ -30,11 +31,30 @@ import { Trophy } from "lucide-react";
 const COLORS = ["hsl(var(--primary))", "hsl(var(--destructive))", "hsl(var(--muted-foreground))"];
 
 export default function AnalyticsPage() {
-  const { data: analytics, loading: loadingAnalytics } = useCachedApi<AnalyticsSummary>("analytics_summary", fetchAnalytics);
-  const { data: variantsRaw, loading: loadingVariants } = useCachedApi<VariantStats[]>("analytics_variants", fetchVariantStats);
+  const { data: analytics, loading: loadingAnalytics, mutate: mutateAnalytics } = useCachedApi<AnalyticsSummary>("analytics_summary", fetchAnalytics);
+  const { data: variantsRaw, loading: loadingVariants, mutate: mutateVariants } = useCachedApi<VariantStats[]>("analytics_variants", fetchVariantStats);
 
   const variants = variantsRaw || [];
   const loading = loadingAnalytics || loadingVariants;
+
+  useEffect(() => {
+    // Re-fetch everything if socket reconnects
+    const offConnect = onSocketConnect(() => {
+      mutateAnalytics();
+      mutateVariants();
+    });
+
+    // Re-fetch when backend pushes a new metric update
+    const offMetrics = onMetricsUpdated(() => {
+      mutateAnalytics();
+      mutateVariants();
+    });
+
+    return () => {
+      offConnect();
+      offMetrics();
+    };
+  }, [mutateAnalytics, mutateVariants]);
 
   const scenarioData = analytics?.byScenario
     ? Object.entries(analytics.byScenario).map(([name, value]) => ({
