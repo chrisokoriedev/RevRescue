@@ -348,3 +348,26 @@ export async function triggerMockCall(data: {
   });
   return res.data;
 }
+
+// ─── Mock Stripe Endpoints ──────────────────────────────────────────
+export async function triggerMockWebhook(data: {
+  customerName: string;
+  phone: string;
+  email: string;
+  mrr: number | string;
+  hasSavedCard: boolean;
+  eventType: string;
+}): Promise<{ logId: string }> {
+  const res = await apiFetch<{ logId: string }>("/api/mock/webhook/stripe", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  return res.data;
+}
+
+export async function completeMockCheckout(logId: string): Promise<void> {
+  await apiFetch("/api/mock/checkout/complete", {
+    method: "POST",
+    body: JSON.stringify({ logId }),
+  });
+}

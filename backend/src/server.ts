@@ -13,6 +13,7 @@ import exportRoutes from './routes/exports.js';
 import authRoutes from './routes/auth.js';
 import analyticsRoutes from './routes/analytics.js';
 import apiKeyRoutes from './routes/apiKeys.js';
+import mockStripeRoutes from './routes/mockStripe.js';
 import { notFoundHandler, globalErrorHandler } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { requestId } from './middleware/requestId.js';
@@ -102,6 +103,9 @@ app.post('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: 
 
 // ── CALL-E Webhook: standard JSON body ──
 app.post('/api/webhooks/calle', validateBody(calleWebhookSchema), handleCalleWebhook);
+
+// ── Mock Routes ──
+app.use('/api/mock', mockStripeRoutes);
 
 // ── API v1 routes ──
 app.use('/api/v1/playbooks', playbookRoutes);
