@@ -1,21 +1,26 @@
-import { getToken, getApiKey } from './auth';
+import { getToken, getApiKey } from "./auth";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || '';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 // ─── Generic fetch wrapper ───────────────────────────────────────────
 async function apiFetch<T>(
   path: string,
-  options?: RequestInit
-): Promise<{ success: boolean; message: string; data: T; pagination?: Pagination }> {
+  options?: RequestInit,
+): Promise<{
+  success: boolean;
+  message: string;
+  data: T;
+  pagination?: Pagination;
+}> {
   const token = getToken();
   const apiKey = getApiKey();
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
     headers: {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       // JWT auth (Authorization: Bearer) + API key auth (X-API-Key)
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+      ...(apiKey ? { "X-API-Key": apiKey } : {}),
       ...options?.headers,
     },
   });
@@ -54,7 +59,7 @@ export interface LogRecord {
   phone: string;
   scenario: string;
   mrr: number;
-  status: 'planned' | 'scheduled' | 'in_progress' | 'completed' | 'failed';
+  status: "planned" | "scheduled" | "in_progress" | "completed" | "failed";
   outcome?: string;
   variantId?: string;
   planId?: string;
@@ -120,7 +125,7 @@ export interface ApiKey {
 
 // ─── Metrics ─────────────────────────────────────────────────────────
 export async function fetchMetrics(): Promise<Metrics> {
-  const res = await apiFetch<Metrics>('/api/v1/metrics');
+  const res = await apiFetch<Metrics>("/api/v1/metrics");
   return res.data;
 }
 
@@ -129,7 +134,7 @@ export interface LogsQuery {
   page?: number;
   limit?: number;
   sortBy?: string;
-  order?: 'asc' | 'desc';
+  order?: "asc" | "desc";
   status?: string;
   scenario?: string;
   search?: string;
@@ -142,27 +147,30 @@ export async function fetchLogs(query: LogsQuery = {}): Promise<{
   pagination: Pagination;
 }> {
   const params = new URLSearchParams();
-  if (query.page) params.set('page', String(query.page));
-  if (query.limit) params.set('limit', String(query.limit));
-  if (query.sortBy) params.set('sortBy', query.sortBy);
-  if (query.order) params.set('order', query.order);
-  if (query.status) params.set('status', query.status);
-  if (query.scenario) params.set('scenario', query.scenario);
-  if (query.search) params.set('search', query.search);
-  if (query.dateFrom) params.set('dateFrom', query.dateFrom);
-  if (query.dateTo) params.set('dateTo', query.dateTo);
+  if (query.page) params.set("page", String(query.page));
+  if (query.limit) params.set("limit", String(query.limit));
+  if (query.sortBy) params.set("sortBy", query.sortBy);
+  if (query.order) params.set("order", query.order);
+  if (query.status) params.set("status", query.status);
+  if (query.scenario) params.set("scenario", query.scenario);
+  if (query.search) params.set("search", query.search);
+  if (query.dateFrom) params.set("dateFrom", query.dateFrom);
+  if (query.dateTo) params.set("dateTo", query.dateTo);
 
   const res = await apiFetch<LogRecord[]>(`/api/v1/logs?${params.toString()}`);
   return { data: res.data, pagination: res.pagination! };
 }
 
 // ─── Playbooks ───────────────────────────────────────────────────────
-export async function fetchPlaybooks(page = 1, limit = 20): Promise<{
+export async function fetchPlaybooks(
+  page = 1,
+  limit = 20,
+): Promise<{
   data: Playbook[];
   pagination: Pagination;
 }> {
   const res = await apiFetch<Playbook[]>(
-    `/api/v1/playbooks?page=${page}&limit=${limit}`
+    `/api/v1/playbooks?page=${page}&limit=${limit}`,
   );
   return { data: res.data, pagination: res.pagination! };
 }
@@ -174,8 +182,8 @@ export async function createPlaybook(data: {
   weight?: number;
   active?: boolean;
 }): Promise<Playbook> {
-  const res = await apiFetch<Playbook>('/api/v1/playbooks', {
-    method: 'POST',
+  const res = await apiFetch<Playbook>("/api/v1/playbooks", {
+    method: "POST",
     body: JSON.stringify(data),
   });
   return res.data;
@@ -189,43 +197,53 @@ export async function updatePlaybook(
     promptTemplate: string;
     weight: number;
     active: boolean;
-  }>
+  }>,
 ): Promise<Playbook> {
   const res = await apiFetch<Playbook>(`/api/v1/playbooks/${id}`, {
-    method: 'PUT',
+    method: "PUT",
     body: JSON.stringify(data),
   });
   return res.data;
 }
 
 export async function deletePlaybook(id: string): Promise<void> {
-  await apiFetch(`/api/v1/playbooks/${id}`, { method: 'DELETE' });
+  await apiFetch(`/api/v1/playbooks/${id}`, { method: "DELETE" });
 }
 
 // ─── Analytics ───────────────────────────────────────────────────────
 export async function fetchAnalytics(): Promise<AnalyticsSummary> {
-  const res = await apiFetch<AnalyticsSummary>('/api/v1/analytics');
+  const res = await apiFetch<AnalyticsSummary>("/api/v1/analytics");
   return res.data;
 }
 
-export async function fetchVariantStats(scenario?: string): Promise<VariantStats[]> {
-  const params = scenario ? `?scenario=${scenario}` : '';
-  const res = await apiFetch<VariantStats[]>(`/api/v1/analytics/variants${params}`);
+export async function fetchVariantStats(
+  scenario?: string,
+): Promise<VariantStats[]> {
+  const params = scenario ? `?scenario=${scenario}` : "";
+  const res = await apiFetch<VariantStats[]>(
+    `/api/v1/analytics/variants${params}`,
+  );
   return res.data;
 }
 
 // ─── Exports ─────────────────────────────────────────────────────────
-export function exportCsvUrl(filters?: { status?: string; scenario?: string }): string {
+export function exportCsvUrl(filters?: {
+  status?: string;
+  scenario?: string;
+}): string {
   const params = new URLSearchParams();
-  if (filters?.status) params.set('status', filters.status);
-  if (filters?.scenario) params.set('scenario', filters.scenario);
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.scenario) params.set("scenario", filters.scenario);
   return `/api/v1/exports/csv?${params.toString()}`;
 }
 
-export function exportJsonUrl(filters?: { status?: string; scenario?: string }): string {
+export function exportJsonUrl(filters?: {
+  status?: string;
+  scenario?: string;
+}): string {
   const params = new URLSearchParams();
-  if (filters?.status) params.set('status', filters.status);
-  if (filters?.scenario) params.set('scenario', filters.scenario);
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.scenario) params.set("scenario", filters.scenario);
   return `/api/v1/exports/json?${params.toString()}`;
 }
 
@@ -236,27 +254,41 @@ export async function login(email: string, password: string) {
     tokenType: string;
     expiresIn: string;
     user?: { email: string; role?: string };
-  }>('/auth/login', {
-    method: 'POST',
+  }>("/auth/login", {
+    method: "POST",
     body: JSON.stringify({ email, password }),
   });
   return res.data;
 }
 
+export async function register(email: string, password: string, name?: string) {
+  const res = await apiFetch<{
+    accessToken: string;
+    tokenType: string;
+    expiresIn: string;
+    user?: { email: string; name?: string; role?: string };
+  }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ email, password, name }),
+  });
+  return res.data;
+}
+
 export async function refreshToken() {
-  const res = await apiFetch<{ accessToken: string; tokenType: string; expiresIn: string }>(
-    '/auth/refresh',
-    {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }
-  );
+  const res = await apiFetch<{
+    accessToken: string;
+    tokenType: string;
+    expiresIn: string;
+  }>("/auth/refresh", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
   return res.data;
 }
 
 // ─── API Keys ────────────────────────────────────────────────────────
 export async function fetchApiKeys(): Promise<ApiKey[]> {
-  const res = await apiFetch<ApiKey[]>('/api/v1/api-keys');
+  const res = await apiFetch<ApiKey[]>("/api/v1/api-keys");
   return res.data;
 }
 
@@ -264,20 +296,20 @@ export async function generateApiKey(data: {
   name: string;
   scopes?: string[];
 }): Promise<ApiKey> {
-  const res = await apiFetch<ApiKey>('/api/v1/api-keys', {
-    method: 'POST',
+  const res = await apiFetch<ApiKey>("/api/v1/api-keys", {
+    method: "POST",
     body: JSON.stringify(data),
   });
   return res.data;
 }
 
 export async function revokeApiKey(id: string): Promise<void> {
-  await apiFetch(`/api/v1/api-keys/${id}`, { method: 'DELETE' });
+  await apiFetch(`/api/v1/api-keys/${id}`, { method: "DELETE" });
 }
 
 // ─── Health ──────────────────────────────────────────────────────────
 export async function fetchHealth(): Promise<HealthStatus> {
-  const res = await apiFetch<HealthStatus>('/health');
+  const res = await apiFetch<HealthStatus>("/health");
   return res.data;
 }
 
@@ -289,8 +321,8 @@ export async function getPromptPreview(data: {
   mrr: number | string;
   planName?: string;
 }): Promise<string> {
-  const res = await apiFetch<{ prompt: string }>('/api/v1/preview-prompt', {
-    method: 'POST',
+  const res = await apiFetch<{ prompt: string }>("/api/v1/preview-prompt", {
+    method: "POST",
     body: JSON.stringify(data),
   });
   return res.data.prompt;
@@ -306,12 +338,13 @@ export async function triggerMockCall(data: {
   scenario?: string;
   planName?: string;
 }): Promise<{ runId: string; status: string; message: string }> {
-  const res = await apiFetch<{ runId: string; status: string; message: string }>(
-    '/api/v1/mock/trigger-call',
-    {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }
-  );
+  const res = await apiFetch<{
+    runId: string;
+    status: string;
+    message: string;
+  }>("/api/v1/mock/trigger-call", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
   return res.data;
 }

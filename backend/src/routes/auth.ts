@@ -11,6 +11,12 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+const registerSchema = z.object({
+  email: z.string().email('Invalid email format'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  name: z.string().optional(),
+});
+
 // ── POST /auth/login ──
 router.post('/login', validateBody(loginSchema), (req, res) => {
   const { email, password } = req.body;
@@ -34,6 +40,34 @@ router.post('/login', validateBody(loginSchema), (req, res) => {
       expiresIn: '24h',
       user: {
         email,
+        role: 'admin',
+      },
+    },
+  });
+});
+
+// ── POST /auth/register ──
+router.post('/register', validateBody(registerSchema), (req, res) => {
+  const { email, password, name } = req.body;
+
+  // TODO: Replace with real user database insertion
+  // For MVP, accept any registration
+  const token = generateToken({
+    userId: 'user_' + Date.now(),
+    email,
+    role: 'admin',
+  });
+
+  res.status(201).json({
+    success: true,
+    message: 'Registration successful',
+    data: {
+      accessToken: token,
+      tokenType: 'Bearer',
+      expiresIn: '24h',
+      user: {
+        email,
+        name,
         role: 'admin',
       },
     },

@@ -54,7 +54,8 @@ export default function AnalyticsPage() {
       offConnect();
       offMetrics();
     };
-  }, [mutateAnalytics, mutateVariants]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const scenarioData = analytics?.byScenario
     ? Object.entries(analytics.byScenario).map(([name, value]) => ({
