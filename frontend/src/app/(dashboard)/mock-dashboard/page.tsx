@@ -232,6 +232,15 @@ export default function MockDashboardPage() {
                         </div>
                         <div className="text-muted-foreground">
                           <span className="font-medium">${evt.data.amount}</span> payment link → {evt.data.phone}
+                          <span
+                            className={`ml-2 text-xs font-medium ${
+                              evt.data.delivered
+                                ? "text-green-600 dark:text-green-400"
+                                : "text-muted-foreground"
+                            }`}
+                          >
+                            · {evt.data.delivered ? "Delivered" : "Dev log — Twilio not configured"}
+                          </span>
                         </div>
                           <a
                             href={evt.data.paymentUrl}

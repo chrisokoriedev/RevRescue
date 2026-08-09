@@ -21,7 +21,8 @@ export class SmsService {
 
   private getTwilioClient(): TwilioClient | null {
     if (this.twilioClient) return this.twilioClient;
-    if (config.twilioAccountSid && config.twilioAuthToken) {
+    // Only build a client when we can actually send — a from number is required.
+    if (config.twilioAccountSid && config.twilioAuthToken && config.twilioFromNumber) {
       this.twilioClient = new twilio.Twilio(config.twilioAccountSid, config.twilioAuthToken);
     }
     return this.twilioClient;
@@ -71,6 +72,8 @@ export class SmsService {
       paymentUrl,
       customerName: context.customerName,
       scenario: context.scenario,
+      delivered: result.delivered,
+      channel: result.channel,
       timestamp: new Date().toISOString(),
     });
 

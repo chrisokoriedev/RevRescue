@@ -176,7 +176,9 @@ export default function DashboardView({ initial }: { initial: DashboardInitial }
       onSmsSent((e) => {
         setLive(true);
         setLastEvent(
-          `📱 SMS payment link sent: ${e.customerName || e.phone} ($${e.amount})`
+          e.delivered
+            ? `📱 SMS delivered: ${e.customerName || e.phone} ($${e.amount})`
+            : `📱 SMS queued (dev): ${e.customerName || e.phone} ($${e.amount})`
         );
       }),
       onMetricsUpdated((m) => {

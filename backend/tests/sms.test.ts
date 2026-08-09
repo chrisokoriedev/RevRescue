@@ -1,5 +1,6 @@
-import { describe, it, expect, jest, beforeEach } from "@jest/globals";
+import { describe, it, expect, jest, beforeEach, afterEach } from "@jest/globals";
 import type { Twilio } from "twilio";
+import { config } from "../src/config/index.js";
 
 // Forwarding mock: keep ALL real websocketService functions (emitCallStarted,
 // emitCallCompleted, ...) and only override emitSmsSent. Subsequent test files
@@ -21,6 +22,11 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
   beforeEach(() => {
     (emitSmsSent as jest.Mock).mockClear();
     smsService._overrideTwilioClient(null);
+    config.twilioFromNumber = "";
+  });
+
+  afterEach(() => {
+    config.twilioFromNumber = "";
   });
 
   it("sendPaymentLink should broadcast an sms:sent event with customer context", async () => {
@@ -61,6 +67,7 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
       messages: { create: mockCreate },
     } as unknown as Twilio;
     smsService._overrideTwilioClient(fakeClient);
+    config.twilioFromNumber = "+15005550006";
 
     const result = await smsService.sendPaymentLink(
       "+15550192831",
@@ -70,7 +77,7 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
     );
 
     expect(mockCreate).toHaveBeenCalledWith({
-      from: "", // TWILIO_PHONE_NUMBER unset in tests — from defaults to empty
+      from: "+15005550006",
       to: "+15550192831",
       body: expect.stringContaining("http://localhost:3000/mock/checkout/abc"),
     });
@@ -79,6 +86,10 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
       channel: "twilio",
       messageSid: "SM123456789",
     });
+    // The live event reflects real delivery, not the dev fallback
+    expect(emitSmsSent).toHaveBeenCalledWith(
+      expect.objectContaining({ delivered: true, channel: "twilio" })
+    );
   });
 
   it("sendPaymentLink should fall back to console when Twilio delivery throws", async () => {
@@ -87,6 +98,7 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
       messages: { create: mockCreate },
     } as unknown as Twilio;
     smsService._overrideTwilioClient(fakeClient);
+    config.twilioFromNumber = "+15005550006";
 
     const result = await smsService.sendPaymentLink("+15550192831", 299, "http://localhost:3000/mock/checkout/abc");
 
@@ -94,7 +106,19 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
     expect(result.delivered).toBe(false);
     expect(result.channel).toBe("console");
     expect(result.error).toBe("E.212 invalid phone number");
-    // The live dashboard event still fires on the fallback path
-    expect(emitSmsSent).toHaveBeenCalledTimes(1);
+    // The live dashboard event still fires on the fallback path — flagged as not delivered
+    expect(emitSmsSent).toHaveBeenCalledWith(expect.objectContaining({ delivered: false, channel: "console" }));
+  });
+
+  it("sendPaymentLink should fall back to console when a client exists but no from number is set", async () => {
+    const mockCreate = jest.fn<any>();
+    smsService._overrideTwilioClient({ messages: { create: mockCreate } } as unknown as Twilio);
+    // config.twilioFromNumber is reset to "" in beforeEach
+
+    const result = await smsService.sendPaymentLink("+15550192831", 100, "http://localhost:3000/mock/checkout/abc");
+
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(result.delivered).toBe(false);
+    expect(result.channel).toBe("console");
   });
 });

@@ -47,6 +47,8 @@ export interface SmsEvent {
   paymentUrl: string;
   customerName?: string;
   scenario?: string;
+  delivered?: boolean;
+  channel?: string;
   timestamp: string;
 }
 
