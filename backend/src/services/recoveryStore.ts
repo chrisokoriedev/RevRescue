@@ -17,6 +17,8 @@ export interface LogRecord {
   prompt?: string;
   variantId?: string;
   stripeEventId?: string;
+  stripeCustomerId?: string;
+  stripeInvoiceId?: string;
 }
 
 export interface Metrics {
@@ -45,14 +47,14 @@ class RecoveryStore {
     try {
       const query = `
         INSERT INTO recovery_logs 
-        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt, variant_id, stripe_event_id) 
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        (id, customer_name, company_name, phone, scenario, mrr, status, outcome, prompt, variant_id, stripe_event_id, stripe_customer_id, stripe_invoice_id) 
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING *;
       `;
       const values = [
         newRecord.id, newRecord.customerName, newRecord.companyName, newRecord.phone, 
         newRecord.scenario, newRecord.mrr, newRecord.status, newRecord.outcome, newRecord.prompt, newRecord.variantId,
-        newRecord.stripeEventId || null
+        newRecord.stripeEventId || null, newRecord.stripeCustomerId || null, newRecord.stripeInvoiceId || null
       ];
 
       const result = await pool.query(query, values);
@@ -84,7 +86,9 @@ class RecoveryStore {
         scenario: 'scenario',
         mrr: 'mrr',
         variantId: 'variant_id',
-        stripeEventId: 'stripe_event_id'
+        stripeEventId: 'stripe_event_id',
+        stripeCustomerId: 'stripe_customer_id',
+        stripeInvoiceId: 'stripe_invoice_id'
       };
 
       for (const [key, val] of Object.entries(updates)) {
@@ -222,7 +226,9 @@ class RecoveryStore {
       timestamp: row.timestamp,
       prompt: row.prompt,
       variantId: row.variant_id,
-      stripeEventId: row.stripe_event_id
+      stripeEventId: row.stripe_event_id,
+      stripeCustomerId: row.stripe_customer_id,
+      stripeInvoiceId: row.stripe_invoice_id
     };
   }
 }

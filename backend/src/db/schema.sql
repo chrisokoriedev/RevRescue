@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS recovery_logs (
     churn_reason TEXT,
     prompt TEXT,
     stripe_event_id VARCHAR(255),
+    stripe_customer_id VARCHAR(255),
+    stripe_invoice_id VARCHAR(255),
     timestamp TIMESTAMPTZ DEFAULT NOW()
 );
 

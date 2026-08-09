@@ -47,6 +47,9 @@ export const config = {
     .split(',')
     .map(s => s.trim()),
 
+  // ── Frontend ──
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
+
   // ── CALL-E ──
   calleApiKey: process.env.CALLE_API_KEY || '',
   calleBaseUrl: process.env.CALLE_BASE_URL || 'https://api.heycall-e.com',

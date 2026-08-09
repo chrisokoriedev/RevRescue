@@ -3,13 +3,16 @@ import Stripe from 'stripe';
 import { getPromptForScenario } from '../services/promptBuilder.js';
 import { calleService } from '../services/calleService.js';
 import { store } from '../services/recoveryStore.js';
-import { playbookService } from '../services/playbookService.js';
+import { playbookService, type PlaybookVariant } from '../services/playbookService.js';
 import { slackService } from '../services/slackService.js';
 import { config } from '../config/index.js';
 import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
 import { CalleWebhookInput } from '../validators/api.schema.js';
 import { retryQueue } from '../services/retryQueue.js';
-import { emitCallStarted, emitCallCompleted, emitCallStatusUpdate, emitMetricsUpdate } from '../services/websocketService.js';
+import { analyticsService } from '../services/analyticsService.js';
+import { createPaymentLink, updateCustomerMetadata, updateInvoiceMetadata } from '../services/stripeMetrics.js';
+import { smsService } from '../services/smsService.js';
+import { emitCallStarted, emitCallCompleted, emitCallStatusUpdate, emitMetricsUpdate, emitVariantResult } from '../services/websocketService.js';
 
 // Lazy-init Stripe client — overridable for tests via _overrideStripeClient
 let stripeClient: Stripe | null = null;
@@ -26,7 +29,7 @@ export function _overrideStripeClient(client: Stripe) {
 }
 
 /** Execute the voice recovery pipeline for a given log record */
-async function executeRecoveryPipeline(logRecord: any, customerName: string, companyName: string, phone: string, scenario: string, mrr: number, finalPrompt: string) {
+async function executeRecoveryPipeline(logRecord: any, customerName: string, companyName: string, phone: string, scenario: string, mrr: number, finalPrompt: string, playbook: PlaybookVariant | null = null) {
   try {
     console.log(`[RevRescue Pipeline] Starting real CALL-E call to ${phone}...`);
 
@@ -52,6 +55,14 @@ async function executeRecoveryPipeline(logRecord: any, customerName: string, com
       mrr,
       status: 'in_progress',
       timestamp: new Date().toISOString()
+    });
+
+    // ── A/B analytics: record which playbook variant this call used (#18) ──
+    await analyticsService.recordVariantForCall(playbook, {
+      scenario,
+      callId: startResult.runId,
+      customerName,
+      mrr,
     });
 
     const metrics = await store.getMetrics();
@@ -111,6 +122,8 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
   let mrr = 500;
   let scenario = 'payment_failed';
   let isPaymentFailed = false;
+  let stripeCustomerId: string | undefined;
+  let stripeInvoiceId: string | undefined;
 
   if (event.type === 'invoice.payment_failed') {
     isPaymentFailed = true;
@@ -119,12 +132,15 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     customerName = invoice.customer_name || invoice.customer_email || customerName;
     mrr = invoice.amount_due ? invoice.amount_due / 100 : mrr;
     if (invoice.customer_phone) phone = invoice.customer_phone;
+    stripeCustomerId = typeof invoice.customer === 'string' ? invoice.customer : (invoice.customer as any)?.id;
+    stripeInvoiceId = invoice.id;
   } else if (event.type === 'customer.subscription.deleted') {
     scenario = 'subscription_canceled';
     const sub = event.data?.object as Stripe.Subscription;
     customerName = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id || customerName;
     const firstItem = sub.items?.data?.[0];
     mrr = firstItem?.plan?.amount ? firstItem.plan.amount / 100 : mrr;
+    stripeCustomerId = typeof sub.customer === 'string' ? sub.customer : (sub.customer as any)?.id;
   }
 
   // ── Step 4: Fetch missing phone from Stripe API (#2) ──
@@ -167,7 +183,9 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     mrr,
     prompt: finalPrompt,
     variantId: playbook?.id,
-    stripeEventId: event.id
+    stripeEventId: event.id,
+    stripeCustomerId,
+    stripeInvoiceId
   } as any);
 
   // ── Step 7: Delay payment_failed calls by 12-24 hours (#1) ──
@@ -181,11 +199,11 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
     });
 
     setTimeout(() => {
-      executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt);
+      executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt, playbook);
     }, delayMs);
   } else if (process.env.NODE_ENV !== 'test') {
     // ── Subscription canceled: execute immediately ──
-    executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt);
+    executeRecoveryPipeline(logRecord, customerName, companyName, phone, scenario, mrr, finalPrompt, playbook);
   }
 
   // ── Always return 200 immediately ──
@@ -234,6 +252,53 @@ export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Re
 
   if (isTerminal) {
     const outcome = isSuccess ? 'recovered' : 'failed';
+
+    // ── A/B analytics: record the final outcome for the tracked variant (#18) ──
+    const trackedCallIds = [logRecord.callRunId, payload.call_id, payload.run_id].filter(Boolean) as string[];
+    for (const callId of new Set(trackedCallIds)) {
+      await analyticsService.recordVariantOutcome(callId, outcome);
+    }
+
+    // ── Live A/B result: push the winner signal to the dashboard (#18) ──
+    if (logRecord.variantId) {
+      const variant = await playbookService.getPlaybook(logRecord.variantId);
+      emitVariantResult({
+        variantId: logRecord.variantId,
+        variantName: variant?.name || 'Unknown Variant',
+        scenario: logRecord.scenario,
+        outcome,
+        callId: logRecord.callRunId || payload.call_id,
+      });
+    }
+
+    // ── Stripe metrics export: push the recovery outcome back to Stripe (#19) ──
+    if (logRecord.stripeCustomerId) {
+      await updateCustomerMetadata(logRecord.stripeCustomerId, {
+        totalRecoveries: 1,
+        recoveredMRR: isSuccess ? logRecord.mrr : 0,
+        lastRecoveryDate: isSuccess ? new Date().toISOString() : undefined,
+        churnPreventionScore: isSuccess ? 95 : 55,
+      });
+    }
+    if (logRecord.stripeInvoiceId) {
+      await updateInvoiceMetadata(logRecord.stripeInvoiceId, {
+        recovered: isSuccess,
+        recoveryMethod: 'voice_agent',
+        callDuration: payload.duration_seconds,
+        callId: payload.call_id,
+      });
+    }
+
+    // ── SMS fallback: text the customer a one-click payment link on failure (#13) ──
+    if (!isSuccess && logRecord.scenario === 'payment_failed' && logRecord.phone) {
+      const paymentUrl = await createPaymentLink({
+        customerId: logRecord.stripeCustomerId,
+        invoiceId: logRecord.stripeInvoiceId,
+        amount: logRecord.mrr,
+      });
+      await smsService.sendPaymentLink(logRecord.phone, logRecord.mrr, paymentUrl);
+    }
+
     await slackService.sendCallNotification({
       customerName: logRecord.customerName,
       companyName: logRecord.companyName,

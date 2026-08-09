@@ -4,6 +4,9 @@ import { calleService } from '../services/calleService.js';
 import { getPromptForScenario } from '../services/promptBuilder.js';
 import { playbookService } from '../services/playbookService.js';
 import { slackService } from '../services/slackService.js';
+import { analyticsService } from '../services/analyticsService.js';
+import { smsService } from '../services/smsService.js';
+import { config } from '../config/index.js';
 import { asyncErrorWrapper } from '../middleware/errorHandler.js';
 import { emitCallStarted, emitCallCompleted, emitMetricsUpdate, emitCallStatusUpdate } from '../services/websocketService.js';
 
@@ -53,7 +56,10 @@ router.post('/webhook/stripe', asyncErrorWrapper(async (req: Request, res: Respo
     
     // Simulate email if no saved card
     if (!hasSavedCard) {
-      console.log(`[Mock Email] 📧 Sending mock checkout link to ${email}: http://localhost:3000/mock/checkout/${logRecord.id}`);
+      const checkoutUrl = `${config.frontendUrl}/mock/checkout/${logRecord.id}`;
+      console.log(`[Mock Email] 📧 Sending mock checkout link to ${email}: ${checkoutUrl}`);
+      // ── SMS fallback: also text the customer the payment link (#13) ──
+      await smsService.sendPaymentLink(phone, Number(mrr) || 0, checkoutUrl);
     }
 
     const startResult = await calleService.startCall({
@@ -80,6 +86,14 @@ router.post('/webhook/stripe', asyncErrorWrapper(async (req: Request, res: Respo
       timestamp: new Date().toISOString()
     });
 
+    // ── A/B analytics: record which playbook variant this call used (#18) ──
+    await analyticsService.recordVariantForCall(playbook, {
+      scenario,
+      callId: startResult.runId,
+      customerName,
+      mrr: Number(mrr) || 0,
+    });
+
   } catch (err: any) {
     console.error(`[Mock Pipeline Error]: ${err.message}`);
     await store.updateLog(logRecord.id!, { status: 'failed', outcome: `Error: ${err.message}` });
@@ -99,6 +113,11 @@ router.post('/checkout/complete', asyncErrorWrapper(async (req: Request, res: Re
     status: 'recovered',
     outcome: 'Paid via Mock Checkout Page'
   });
+
+  // ── A/B analytics: mark the variant call as recovered (#18) ──
+  if (logRecord.callRunId) {
+    await analyticsService.recordVariantOutcome(logRecord.callRunId, 'recovered');
+  }
 
   await slackService.sendCallNotification({
     customerName: logRecord.customerName,

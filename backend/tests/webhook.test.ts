@@ -72,9 +72,24 @@ jest.mock("../src/services/slackService.js", () => ({
   },
 }));
 
+jest.mock("../src/services/smsService.js", () => ({
+  smsService: {
+    sendPaymentLink: jest.fn<any>().mockResolvedValue(true),
+  },
+}));
+
+jest.mock("../src/services/stripeMetrics.js", () => ({
+  createPaymentLink: jest.fn<any>().mockResolvedValue("http://localhost:3000/mock/checkout/test"),
+  updateCustomerMetadata: jest.fn<any>().mockResolvedValue(undefined),
+  updateInvoiceMetadata: jest.fn<any>().mockResolvedValue(undefined),
+}));
+
 // Import app AFTER mocks are set up
 import { app } from "../src/server.js";
 import { _overrideStripeClient } from "../src/controllers/webhookController.js";
+import { analyticsService } from "../src/services/analyticsService.js";
+import { smsService } from "../src/services/smsService.js";
+import { updateCustomerMetadata, updateInvoiceMetadata } from "../src/services/stripeMetrics.js";
 
 describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
   beforeEach(() => {
@@ -193,6 +208,9 @@ describe("CALL-E Webhook — Real-time Status Updates", () => {
   beforeEach(() => {
     mockGetLogs.mockReset();
     mockGetLogs.mockImplementation(() => Promise.resolve([]));
+    (smsService.sendPaymentLink as any).mockClear();
+    (updateCustomerMetadata as any).mockClear();
+    (updateInvoiceMetadata as any).mockClear();
   });
 
   it("POST /api/webhooks/calle should return 400 for invalid payload", async () => {
@@ -228,9 +246,21 @@ describe("CALL-E Webhook — Real-time Status Updates", () => {
         scenario: "payment_failed",
         mrr: 500,
         callRunId: "call_unique_789",
+        stripeCustomerId: "cus_recovery_1",
+        stripeInvoiceId: "in_recovery_1",
         status: "in_progress",
       },
     ]));
+
+    // Seed the A/B selection the pipeline would have recorded (callId = runId)
+    await analyticsService.recordVariantSelection({
+      variantId: "variant_webhook",
+      variantName: "Webhook Variant",
+      scenario: "payment_failed",
+      callId: "call_unique_789",
+      customerName: "John Doe",
+      mrr: 500,
+    });
 
     const res = await request(app)
       .post("/api/webhooks/calle")
@@ -246,5 +276,71 @@ describe("CALL-E Webhook — Real-time Status Updates", () => {
     // Should return 200 and acknowledge receipt
     expect(res.status).toBe(200);
     expect(res.body.data.received).toBe(true);
+
+    // ── A/B analytics wiring: a completed call records the recovered outcome ──
+    const stats = await analyticsService.getVariantStats("payment_failed");
+    const variant = stats.find((s) => s.variantId === "variant_webhook");
+    expect(variant).toBeDefined();
+    expect(variant!.recovered).toBe(1);
+    expect(variant!.failed).toBe(0);
+    expect(variant!.recoveryRate).toBe(100);
+
+    // ── Stripe metrics export: metadata updates pushed on terminal outcome (#19) ──
+    expect(updateCustomerMetadata).toHaveBeenCalledWith(
+      "cus_recovery_1",
+      expect.objectContaining({ recoveredMRR: 500 })
+    );
+    expect(updateInvoiceMetadata).toHaveBeenCalledWith(
+      "in_recovery_1",
+      expect.objectContaining({ recovered: true })
+    );
+
+    // ── SMS only fires on failed recovery — not on success ──
+    expect(smsService.sendPaymentLink).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/webhooks/calle should send SMS payment link and mark Stripe metadata failed", async () => {
+    mockGetLogs.mockImplementation(() => Promise.resolve([
+      {
+        id: "log_fail_1",
+        customerName: "Jane Doe",
+        companyName: "Acme",
+        phone: "+15550192831",
+        scenario: "payment_failed",
+        mrr: 299,
+        callRunId: "call_failed_555",
+        stripeCustomerId: "cus_fail_1",
+        stripeInvoiceId: "in_fail_1",
+        status: "in_progress",
+      },
+    ]));
+
+    const res = await request(app)
+      .post("/api/webhooks/calle")
+      .send({
+        call_id: "call_failed_555",
+        status: "FAILED",
+        duration_seconds: 12,
+        summary: "Customer did not answer",
+      });
+
+    expect(res.status).toBe(200);
+
+    // ── SMS fallback: payment link texted to the customer (#13) ──
+    expect(smsService.sendPaymentLink).toHaveBeenCalledWith(
+      "+15550192831",
+      299,
+      expect.stringContaining("mock/checkout")
+    );
+
+    // ── Stripe metrics marked as failed recovery (#19) ──
+    expect(updateCustomerMetadata).toHaveBeenCalledWith(
+      "cus_fail_1",
+      expect.objectContaining({ recoveredMRR: 0 })
+    );
+    expect(updateInvoiceMetadata).toHaveBeenCalledWith(
+      "in_fail_1",
+      expect.objectContaining({ recovered: false })
+    );
   });
 });

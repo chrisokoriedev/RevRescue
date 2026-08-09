@@ -8,6 +8,12 @@ export interface CallStartResult {
   ok: boolean;
 }
 
+export interface CalleAuthStatus {
+  configured: boolean;
+  baseUrl: string;
+  note: string;
+}
+
 export interface CallStatusResult {
   runId: string;
   status: string;
@@ -163,6 +169,23 @@ export class CalleService {
       console.error(`[CALL-E getCallStatus Error]: ${err.message}`);
       throw err;
     }
+  }
+
+  /**
+   * Report CALL-E configuration/auth status.
+   *
+   * The SDK authenticates with the API key on every request, so this
+   * reports local config state without making a network call.
+   */
+  async getAuthStatus(): Promise<CalleAuthStatus> {
+    const configured = Boolean(config.calleApiKey);
+    return {
+      configured,
+      baseUrl: config.calleBaseUrl,
+      note: configured
+        ? 'API key configured — SDK authenticates each request'
+        : 'CALLE_API_KEY not set — calls will fail until configured',
+    };
   }
 
   /**

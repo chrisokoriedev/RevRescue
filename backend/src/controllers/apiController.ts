@@ -6,6 +6,7 @@ import { playbookService } from '../services/playbookService.js';
 import { slackService } from '../services/slackService.js';
 import { TriggerCallInput } from '../validators/api.schema.js';
 import { asyncErrorWrapper, AppError } from '../middleware/errorHandler.js';
+import { analyticsService } from '../services/analyticsService.js';
 import { paginate, ALLOWED_LOG_SORT_FIELDS } from '../utils/pagination.js';
 
 export const getMetrics = asyncErrorWrapper(async (req: Request, res: Response) => {
@@ -142,6 +143,14 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
           outcome: `Call initiated — run_id: ${startResult.runId}`,
         });
 
+        // ── A/B analytics: record which playbook variant this call used (#18) ──
+        await analyticsService.recordVariantForCall(playbook, {
+          scenario,
+          callId: startResult.runId,
+          customerName,
+          mrr: Number(mrr) || 0,
+        });
+
         console.log(`[Simulator] Call started: ${startResult.runId}. Polling for completion...`);
 
         const finalStatus = await calleService.waitForCompletion(startResult.runId, {
@@ -157,6 +166,9 @@ export const triggerCall = asyncErrorWrapper(async (req: Request, res: Response)
           outcome: outcomeText,
           ...(finalStatus.transcript ? { prompt: finalStatus.transcript } : {}),
         });
+
+        // ── A/B analytics: record the final outcome (#18) ──
+        await analyticsService.recordVariantOutcome(startResult.runId, callCompleted ? 'recovered' : 'failed');
 
         await slackService.sendCallNotification({
           customerName,

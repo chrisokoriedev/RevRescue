@@ -90,3 +90,49 @@ export async function updateInvoiceMetadata(
     console.warn(`[Stripe Metrics] Failed to update invoice metadata: ${err.message}`);
   }
 }
+
+/**
+ * Generate a one-click payment link so the customer can update their card.
+ * Uses a real Stripe Checkout Session when a secret key is configured;
+ * otherwise falls back to the hosted RevRescue checkout page (mock flow).
+ */
+export async function createPaymentLink(opts: {
+  customerId?: string;
+  invoiceId?: string;
+  amount?: number;
+  email?: string;
+}): Promise<string> {
+  const fallback = `${config.frontendUrl}/mock/checkout`;
+  if (!config.stripeSecretKey || process.env.NODE_ENV === 'test') {
+    return fallback;
+  }
+
+  try {
+    const stripe = getStripe();
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      ...(opts.customerId ? { customer: opts.customerId } : {}),
+      ...(opts.email && !opts.customerId ? { customer_email: opts.email } : {}),
+      line_items: [
+        {
+          price_data: {
+            currency: 'usd',
+            product_data: { name: 'RevRescue — Payment Recovery' },
+            unit_amount: Math.max(1, Math.round((opts.amount || 0) * 100)),
+          },
+          quantity: 1,
+        },
+      ],
+      metadata: {
+        revrescue: 'true',
+        ...(opts.invoiceId ? { revrescue_invoice_id: opts.invoiceId } : {}),
+      },
+      success_url: `${config.frontendUrl}/?payment=success`,
+      cancel_url: `${config.frontendUrl}/?payment=cancelled`,
+    });
+    return session.url || fallback;
+  } catch (err: any) {
+    console.warn(`[Stripe Metrics] Failed to create payment link: ${err.message}`);
+    return fallback;
+  }
+}

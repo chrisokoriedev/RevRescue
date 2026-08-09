@@ -63,6 +63,25 @@ class AnalyticsService {
   }
 
   /**
+   * Record a variant selection for a call when a playbook variant was chosen.
+   * No-op when no active variant exists (nothing to A/B track).
+   */
+  async recordVariantForCall(
+    playbook: { id: string; name: string } | null,
+    params: { scenario: string; callId: string; customerName: string; mrr: number }
+  ): Promise<void> {
+    if (!playbook) return;
+    await this.recordVariantSelection({
+      variantId: playbook.id,
+      variantName: playbook.name,
+      scenario: params.scenario,
+      callId: params.callId,
+      customerName: params.customerName,
+      mrr: params.mrr,
+    });
+  }
+
+  /**
    * Update the outcome of a variant call.
    */
   async recordVariantOutcome(callId: string, status: 'recovered' | 'failed'): Promise<void> {
@@ -147,6 +166,13 @@ class AnalyticsService {
       totalMRRTracked: this.metrics.reduce((sum, m) => sum + m.mrr, 0),
       recoveredMRR: this.metrics.filter(m => m.status === 'recovered').reduce((sum, m) => sum + m.mrr, 0),
     };
+  }
+
+  /**
+   * Clear all tracked metrics (used by tests).
+   */
+  clear(): void {
+    this.metrics = [];
   }
 }
 
