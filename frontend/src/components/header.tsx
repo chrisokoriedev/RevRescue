@@ -40,10 +40,14 @@ export function Header() {
   const { theme, setTheme } = useTheme();
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
-  const [user, setUser] = useState(() => getStoredUser());
-  const [authed, setAuthed] = useState(() => isAuthenticated());
+  const [user, setUser] = useState<any>(null);
+  const [authed, setAuthed] = useState(false);
 
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    setUser(getStoredUser());
+    setAuthed(isAuthenticated());
+    setMounted(true);
+  }, []);
 
   const handleLogout = () => {
     logout();
@@ -116,7 +120,9 @@ export function Header() {
       </Button>
 
       {/* User menu */}
-      {authed ? (
+      {!mounted ? (
+        <div className="h-9 w-9 rounded-full bg-muted animate-pulse" />
+      ) : authed ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" className="h-9 w-9 rounded-full p-0">
