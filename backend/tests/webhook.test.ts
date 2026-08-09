@@ -89,7 +89,11 @@ import { app } from "../src/server.js";
 import { _overrideStripeClient } from "../src/controllers/webhookController.js";
 import { analyticsService } from "../src/services/analyticsService.js";
 import { smsService } from "../src/services/smsService.js";
-import { updateCustomerMetadata, updateInvoiceMetadata } from "../src/services/stripeMetrics.js";
+import {
+  createPaymentLink,
+  updateCustomerMetadata,
+  updateInvoiceMetadata,
+} from "../src/services/stripeMetrics.js";
 
 describe("Webhook Endpoints — Signature Verification & Idempotency", () => {
   beforeEach(() => {
@@ -330,7 +334,13 @@ describe("CALL-E Webhook — Real-time Status Updates", () => {
     expect(smsService.sendPaymentLink).toHaveBeenCalledWith(
       "+15550192831",
       299,
-      expect.stringContaining("mock/checkout")
+      expect.stringContaining("mock/checkout"),
+      expect.objectContaining({ customerName: "Jane Doe", scenario: "payment_failed" })
+    );
+
+    // ── The payment link itself was generated for the failed invoice (#19) ──
+    expect(createPaymentLink).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: "cus_fail_1", amount: 299 })
     );
 
     // ── Stripe metrics marked as failed recovery (#19) ──

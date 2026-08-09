@@ -296,7 +296,10 @@ export const handleCalleWebhook = asyncErrorWrapper(async (req: Request, res: Re
         invoiceId: logRecord.stripeInvoiceId,
         amount: logRecord.mrr,
       });
-      await smsService.sendPaymentLink(logRecord.phone, logRecord.mrr, paymentUrl);
+      await smsService.sendPaymentLink(logRecord.phone, logRecord.mrr, paymentUrl, {
+        customerName: logRecord.customerName,
+        scenario: logRecord.scenario,
+      });
     }
 
     await slackService.sendCallNotification({

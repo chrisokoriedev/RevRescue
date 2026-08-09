@@ -18,16 +18,23 @@ import {
   onCallStarted, 
   onCallStatus, 
   onCallCompleted, 
+  onSmsSent,
   connectDashboard,
   disconnectDashboard,
-  CallEvent 
+  CallEvent,
+  SmsEvent
 } from "@/lib/socket";
 import { toast } from "sonner";
-import { Loader2, Activity, Phone, PhoneCall, CheckCircle2 } from "lucide-react";
+import { Loader2, Activity, Phone, PhoneCall, CheckCircle2, MessageSquare } from "lucide-react";
+
+// Union of everything shown in the live feed, discriminated by kind
+type LiveEvent =
+  | { kind: "call"; data: CallEvent }
+  | { kind: "sms"; data: SmsEvent };
 
 export default function MockDashboardPage() {
   const [loading, setLoading] = useState(false);
-  const [events, setEvents] = useState<CallEvent[]>([]);
+  const [events, setEvents] = useState<LiveEvent[]>([]);
   const [formData, setFormData] = useState({
     customerName: "John Doe",
     phone: "+15550192831",
@@ -40,18 +47,23 @@ export default function MockDashboardPage() {
   useEffect(() => {
     connectDashboard();
 
-    const addEvent = (e: CallEvent) => {
-      setEvents((prev) => [e, ...prev]);
+    const addCall = (e: CallEvent) => {
+      setEvents((prev) => [{ kind: "call", data: e }, ...prev]);
+    };
+    const addSms = (e: SmsEvent) => {
+      setEvents((prev) => [{ kind: "sms", data: e }, ...prev]);
     };
 
-    const unsubStart = onCallStarted(addEvent);
-    const unsubStatus = onCallStatus(addEvent);
-    const unsubComplete = onCallCompleted(addEvent);
+    const unsubStart = onCallStarted(addCall);
+    const unsubStatus = onCallStatus(addCall);
+    const unsubComplete = onCallCompleted(addCall);
+    const unsubSms = onSmsSent(addSms);
 
     return () => {
       unsubStart();
       unsubStatus();
       unsubComplete();
+      unsubSms();
       // disconnectDashboard(); // Optional: keep alive for other pages
     };
   }, []);
@@ -182,9 +194,9 @@ export default function MockDashboardPage() {
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
-                <CardTitle>Live Call Activity</CardTitle>
+                <CardTitle>Live Activity</CardTitle>
                 <CardDescription>
-                  Real-time events from the backend
+                  Real-time calls, SMS fallbacks & metrics
                 </CardDescription>
               </div>
               <Activity className="h-5 w-5 text-green-500 animate-pulse" />
@@ -198,31 +210,65 @@ export default function MockDashboardPage() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {events.map((evt, idx) => (
-                    <div key={idx} className="flex gap-3 text-sm border-b pb-3 last:border-0">
-                      <div className="mt-0.5">
-                        {getStatusIcon(evt.status)}
-                      </div>
-                      <div className="flex-1 space-y-1">
-                        <div className="flex justify-between items-center">
-                          <span className="font-medium text-foreground">
-                            {evt.customerName}
+                  {events.map((evt, idx) =>
+                    evt.kind === "sms" ? (
+                      <div key={idx} className="flex gap-3 text-sm border-b pb-3 last:border-0">
+                        <div className="mt-0.5">
+                          <MessageSquare className="h-4 w-4 text-amber-500" />
+                        </div>
+                        <div className="flex-1 space-y-1">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                              SMS
+                            </span>
+                            <span className="font-medium text-foreground truncate">
+                              {evt.data.customerName || evt.data.phone}
+                            </span>
                           </span>
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(evt.timestamp).toLocaleTimeString()}
+                          <span className="text-xs text-muted-foreground shrink-0">
+                            {new Date(evt.data.timestamp).toLocaleTimeString()}
                           </span>
                         </div>
                         <div className="text-muted-foreground">
-                          Status: <span className="font-medium capitalize">{evt.status.replace("_", " ")}</span>
+                          <span className="font-medium">${evt.data.amount}</span> payment link → {evt.data.phone}
                         </div>
-                        {evt.outcome && (
-                          <div className="text-xs bg-muted p-2 rounded-md mt-1 font-mono">
-                            {evt.outcome}
-                          </div>
-                        )}
+                          <a
+                            href={evt.data.paymentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs font-mono text-primary underline break-all"
+                          >
+                            {evt.data.paymentUrl}
+                          </a>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ) : (
+                      <div key={idx} className="flex gap-3 text-sm border-b pb-3 last:border-0">
+                        <div className="mt-0.5">
+                          {getStatusIcon(evt.data.status)}
+                        </div>
+                        <div className="flex-1 space-y-1">
+                          <div className="flex justify-between items-center">
+                            <span className="font-medium text-foreground">
+                              {evt.data.customerName}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(evt.data.timestamp).toLocaleTimeString()}
+                            </span>
+                          </div>
+                          <div className="text-muted-foreground">
+                            Status: <span className="font-medium capitalize">{evt.data.status.replace("_", " ")}</span>
+                          </div>
+                          {evt.data.outcome && (
+                            <div className="text-xs bg-muted p-2 rounded-md mt-1 font-mono">
+                              {evt.data.outcome}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  )}
                 </div>
               )}
             </ScrollArea>

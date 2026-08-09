@@ -5,7 +5,7 @@ import { io, type Socket } from "socket.io-client";
  *
  * Connects to the backend Socket.IO server on the /dashboard namespace
  * (path /ws) and exposes typed helpers for every event the backend emits:
- *   call:started | call:status | call:completed | metrics:updated | abtest:result
+ *   call:started | call:status | call:completed | metrics:updated | abtest:result | sms:sent
  */
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:3001";
@@ -39,6 +39,15 @@ export interface VariantResult {
   scenario: string;
   outcome: "recovered" | "failed";
   callId: string;
+}
+
+export interface SmsEvent {
+  phone: string;
+  amount: number;
+  paymentUrl: string;
+  customerName?: string;
+  scenario?: string;
+  timestamp: string;
 }
 
 // ─── Singleton accessor ────────────────────────────────────────────────────
@@ -97,6 +106,12 @@ export function onVariantResult(cb: (v: VariantResult) => void): () => void {
   const s = getDashboardSocket();
   s.on("abtest:result", cb);
   return () => s.off("abtest:result", cb);
+}
+
+export function onSmsSent(cb: (e: SmsEvent) => void): () => void {
+  const s = getDashboardSocket();
+  s.on("sms:sent", cb);
+  return () => s.off("sms:sent", cb);
 }
 
 export function onSocketConnect(cb: () => void): () => void {

@@ -9,6 +9,8 @@ import { Server, Socket } from 'socket.io';
  * - Call status update (ringing, connected, completed)
  * - Recovery success/failure
  * - Metrics update
+ * - A/B test variant result
+ * - SMS payment link sent (fallback channel fired)
  * 
  * Clients connect to the /dashboard namespace.
  */
@@ -115,4 +117,20 @@ export function emitVariantResult(data: {
   callId: string;
 }) {
   io?.of('/dashboard').emit('abtest:result', data);
+}
+
+export interface SmsEvent {
+  phone: string;
+  amount: number;
+  paymentUrl: string;
+  customerName?: string;
+  scenario?: string;
+  timestamp: string;
+}
+
+/**
+ * Broadcast: SMS payment link sent (fallback channel fired)
+ */
+export function emitSmsSent(event: SmsEvent) {
+  io?.of('/dashboard').emit('sms:sent', event);
 }

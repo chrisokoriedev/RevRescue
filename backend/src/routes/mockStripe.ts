@@ -59,7 +59,10 @@ router.post('/webhook/stripe', asyncErrorWrapper(async (req: Request, res: Respo
       const checkoutUrl = `${config.frontendUrl}/mock/checkout/${logRecord.id}`;
       console.log(`[Mock Email] 📧 Sending mock checkout link to ${email}: ${checkoutUrl}`);
       // ── SMS fallback: also text the customer the payment link (#13) ──
-      await smsService.sendPaymentLink(phone, Number(mrr) || 0, checkoutUrl);
+      await smsService.sendPaymentLink(phone, Number(mrr) || 0, checkoutUrl, {
+        customerName,
+        scenario,
+      });
     }
 
     const startResult = await calleService.startCall({

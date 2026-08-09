@@ -14,6 +14,7 @@ import {
   onCallStatus,
   onCallCompleted,
   onMetricsUpdated,
+  onSmsSent,
   onSocketConnect,
   onSocketError,
   getDashboardSocket,
@@ -171,6 +172,12 @@ export default function DashboardView({ initial }: { initial: DashboardInitial }
             : `❌ Failed: ${e.customerName}`
         );
         refresh(true);
+      }),
+      onSmsSent((e) => {
+        setLive(true);
+        setLastEvent(
+          `📱 SMS payment link sent: ${e.customerName || e.phone} ($${e.amount})`
+        );
       }),
       onMetricsUpdated((m) => {
         setLive(true);
