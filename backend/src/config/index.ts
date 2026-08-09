@@ -61,6 +61,11 @@ export const config = {
   stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || '',
   stripeSecretKey: process.env.STRIPE_SECRET_KEY || '',
 
+  // ── Twilio SMS (optional — console fallback when unset) ──
+  twilioAccountSid: process.env.TWILIO_ACCOUNT_SID || '',
+  twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || '',
+  twilioFromNumber: process.env.TWILIO_PHONE_NUMBER || '',
+
   // ── JWT ──
   jwtSecret: process.env.JWT_SECRET || 'dev-secret-change-in-production',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',

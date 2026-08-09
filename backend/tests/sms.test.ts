@@ -1,4 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from "@jest/globals";
+import type { Twilio } from "twilio";
 
 // Forwarding mock: keep ALL real websocketService functions (emitCallStarted,
 // emitCallCompleted, ...) and only override emitSmsSent. Subsequent test files
@@ -19,6 +20,7 @@ import { smsService } from "../src/services/smsService.js";
 describe("SmsService — Live SMS Payment Link Broadcast", () => {
   beforeEach(() => {
     (emitSmsSent as jest.Mock).mockClear();
+    smsService._overrideTwilioClient(null);
   });
 
   it("sendPaymentLink should broadcast an sms:sent event with customer context", async () => {
@@ -51,5 +53,48 @@ describe("SmsService — Live SMS Payment Link Broadcast", () => {
         timestamp: expect.any(String),
       })
     );
+  });
+
+  it("sendPaymentLink should deliver via Twilio when a client is configured", async () => {
+    const mockCreate = jest.fn<any>().mockResolvedValue({ sid: "SM123456789" });
+    const fakeClient = {
+      messages: { create: mockCreate },
+    } as unknown as Twilio;
+    smsService._overrideTwilioClient(fakeClient);
+
+    const result = await smsService.sendPaymentLink(
+      "+15550192831",
+      299,
+      "http://localhost:3000/mock/checkout/abc",
+      { customerName: "Jane Doe", scenario: "payment_failed" }
+    );
+
+    expect(mockCreate).toHaveBeenCalledWith({
+      from: "", // TWILIO_PHONE_NUMBER unset in tests — from defaults to empty
+      to: "+15550192831",
+      body: expect.stringContaining("http://localhost:3000/mock/checkout/abc"),
+    });
+    expect(result).toEqual({
+      delivered: true,
+      channel: "twilio",
+      messageSid: "SM123456789",
+    });
+  });
+
+  it("sendPaymentLink should fall back to console when Twilio delivery throws", async () => {
+    const mockCreate = jest.fn<any>().mockRejectedValue(new Error("E.212 invalid phone number"));
+    const fakeClient = {
+      messages: { create: mockCreate },
+    } as unknown as Twilio;
+    smsService._overrideTwilioClient(fakeClient);
+
+    const result = await smsService.sendPaymentLink("+15550192831", 299, "http://localhost:3000/mock/checkout/abc");
+
+    expect(mockCreate).toHaveBeenCalled();
+    expect(result.delivered).toBe(false);
+    expect(result.channel).toBe("console");
+    expect(result.error).toBe("E.212 invalid phone number");
+    // The live dashboard event still fires on the fallback path
+    expect(emitSmsSent).toHaveBeenCalledTimes(1);
   });
 });
